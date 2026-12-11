@@ -69,7 +69,46 @@ export interface BeistellteilConfig {
   notes: Record<string, string>;
 }
 
-export type ActiveViewTab = 'bom' | 'beistell_aggregated' | 'beistell_by_assembly';
+export type ActiveViewTab =
+  | 'bom'
+  | 'beistell_aggregated'
+  | 'beistell_by_assembly'
+  | 'fasteners';
+
+export type FastenerScopeMode = 'all' | 'inside_beistell_bg' | 'outside_beistell_bg';
+
+export interface FastenerConfig {
+  /** Keywords matched against searchText (OR-combined), e.g. ['Schraube', 'Scheibe', 'Mutter', 'Bohrschraube'] */
+  keywords: string[];
+  /** Part group keys explicitly excluded (unchecked) by the user even if they match a keyword */
+  excludedPartKeys: string[];
+  /** Part group keys manually included by the user even if they don't match a keyword */
+  extraIncludedPartKeys: string[];
+  /** Which occurrences to count: all (no deductions), only inside Beistell-BG, or only outside */
+  scopeMode: FastenerScopeMode;
+}
+
+export interface AggregatedFastener {
+  key: string;
+  bauteilnummer: string;
+  bezeichnung1: string;
+  bezeichnung2: string;
+  beschreibung: string;
+  isDoc: boolean;
+  totalAnzahl: number;
+  occurrencesCount: number;
+  inBeistellBgCount: number;
+  inBeistellBgAnzahl: number;
+  outsideBeistellBgAnzahl: number;
+  usages: {
+    item: BomItem;
+    parentLabel: string;
+    fullPath: string;
+    anzahlPerParent: number;
+    totalAnzahl: number;
+    coveredByBeistellBg: BomItem | null;
+  }[];
+}
 
 export interface AggregatedBeistellteil {
   key: string;
@@ -124,6 +163,7 @@ export interface PdfExportOptions {
   includeSummaryHeader: boolean;
   includeAggregatedBeistell: boolean;
   includeByAssemblyBeistell: boolean;
+  includeFastenersList: boolean;
   includeFullBomHighlighted: boolean;
   fullBomRespectCurrentFilters: boolean;
   fullBomRespectCurrentDepth: boolean;

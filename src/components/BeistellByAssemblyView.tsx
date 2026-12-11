@@ -1,7 +1,9 @@
-import React from 'react';
-import { Layers, PackageCheck, PlusCircle, Trash2 } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { Layers, PackageCheck, PlusCircle, Trash2, RotateCcw } from 'lucide-react';
 import type { AssemblyBeistellGroup, BomItem } from '../types/bom';
 import { formatQty } from '../utils/bomParser';
+import { useColumnWidths, type ColumnDef } from '../hooks/useColumnWidths';
+import { ResizableTh } from './ResizableTh';
 
 interface BeistellByAssemblyViewProps {
   groups: AssemblyBeistellGroup[];
@@ -14,6 +16,26 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
   onRemovePosition,
   onOpenBeistellModal,
 }) => {
+  const columns: ColumnDef[] = useMemo(
+    () => [
+      { id: 'objekt', defaultWidth: 120, minWidth: 75 },
+      { id: 'bn', defaultWidth: 130, minWidth: 85 },
+      { id: 'bez1', defaultWidth: 205, minWidth: 100 },
+      { id: 'bez2', defaultWidth: 175, minWidth: 95 },
+      { id: 'path', defaultWidth: 290, minWidth: 130 },
+      { id: 'qtyBg', defaultWidth: 96, minWidth: 70 },
+      { id: 'qtyTotal', defaultWidth: 96, minWidth: 70 },
+      { id: 'note', defaultWidth: 160, minWidth: 90 },
+      { id: 'actions', defaultWidth: 50, minWidth: 42 },
+    ],
+    []
+  );
+
+  const { getWidth, startResize, resetColumn, resetAllColumns, totalWidth } = useColumnWidths(
+    'beistell_by_asm',
+    columns
+  );
+
   if (groups.length === 0) {
     return (
       <div className="table-card">
@@ -35,6 +57,12 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
 
   return (
     <div>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
+        <button type="button" className="btn btn-sm" onClick={resetAllColumns}>
+          <RotateCcw size={12} />
+          Spaltenbreiten zurücksetzen
+        </button>
+      </div>
       {groups.map((group) => (
         <div key={group.assemblyItem.id} className="assembly-group-card">
           <div className="assembly-group-header">
@@ -67,22 +95,51 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
           </div>
 
           <div style={{ overflowX: 'auto' }}>
-            <table className="bom-table">
+            <table className="bom-table" style={{ width: Math.max(totalWidth, 960) }}>
+              <colgroup>
+                {columns.map((c) => (
+                  <col key={c.id} style={{ width: getWidth(c.id) }} />
+                ))}
+              </colgroup>
               <thead>
                 <tr>
-                  <th style={{ width: 110 }}>Objekt</th>
-                  <th style={{ width: 120 }}>Bauteilnummer</th>
-                  <th style={{ minWidth: 170 }}>Bezeichnung 1</th>
-                  <th style={{ minWidth: 150 }}>Bezeichnung 2 / Maße</th>
-                  <th style={{ minWidth: 240 }}>Einbauort innerhalb der Baugruppe</th>
-                  <th className="num-col" style={{ width: 88 }}>
+                  <ResizableTh colId="objekt" width={getWidth('objekt')} onStartResize={startResize} onResetColumn={resetColumn}>
+                    Objekt
+                  </ResizableTh>
+                  <ResizableTh colId="bn" width={getWidth('bn')} onStartResize={startResize} onResetColumn={resetColumn}>
+                    Bauteilnummer
+                  </ResizableTh>
+                  <ResizableTh colId="bez1" width={getWidth('bez1')} onStartResize={startResize} onResetColumn={resetColumn}>
+                    Bezeichnung 1
+                  </ResizableTh>
+                  <ResizableTh colId="bez2" width={getWidth('bez2')} onStartResize={startResize} onResetColumn={resetColumn}>
+                    Bezeichnung 2 / Maße
+                  </ResizableTh>
+                  <ResizableTh colId="path" width={getWidth('path')} onStartResize={startResize} onResetColumn={resetColumn}>
+                    Einbauort innerhalb der Baugruppe
+                  </ResizableTh>
+                  <ResizableTh
+                    colId="qtyBg"
+                    width={getWidth('qtyBg')}
+                    onStartResize={startResize}
+                    onResetColumn={resetColumn}
+                    className="num-col"
+                  >
                     Menge / BG
-                  </th>
-                  <th className="num-col" style={{ width: 92 }}>
+                  </ResizableTh>
+                  <ResizableTh
+                    colId="qtyTotal"
+                    width={getWidth('qtyTotal')}
+                    onStartResize={startResize}
+                    onResetColumn={resetColumn}
+                    className="num-col"
+                  >
                     Gesamt
-                  </th>
-                  <th style={{ minWidth: 130 }}>Hinweis</th>
-                  <th style={{ width: 44 }}></th>
+                  </ResizableTh>
+                  <ResizableTh colId="note" width={getWidth('note')} onStartResize={startResize} onResetColumn={resetColumn}>
+                    Hinweis
+                  </ResizableTh>
+                  <th style={{ width: getWidth('actions') }}></th>
                 </tr>
               </thead>
               <tbody>

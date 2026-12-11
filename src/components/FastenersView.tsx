@@ -1,0 +1,302 @@
+import React, { useMemo } from 'react';
+import {
+  Wrench,
+  SlidersHorizontal,
+  FileDown,
+  MapPin,
+  Layers,
+  RotateCcw,
+  X,
+} from 'lucide-react';
+import type { AggregatedFastener, FastenerConfig, FastenerScopeMode } from '../types/bom';
+import { formatQty } from '../utils/bomParser';
+import { useColumnWidths, type ColumnDef } from '../hooks/useColumnWidths';
+import { ResizableTh } from './ResizableTh';
+
+interface FastenersViewProps {
+  items: AggregatedFastener[];
+  fastenerConfig: FastenerConfig;
+  onChangeScopeMode: (mode: FastenerScopeMode) => void;
+  onRemoveKeyword: (kw: string) => void;
+  onOpenFilterModal: () => void;
+  onExportFastenersPdf: () => void;
+}
+
+export const FastenersView: React.FC<FastenersViewProps> = ({
+  items,
+  fastenerConfig,
+  onChangeScopeMode,
+  onRemoveKeyword,
+  onOpenFilterModal,
+  onExportFastenersPdf,
+}) => {
+  const columns: ColumnDef[] = useMemo(
+    () => [
+      { id: 'pos', defaultWidth: 58, minWidth: 44 },
+      { id: 'bn', defaultWidth: 130, minWidth: 85 },
+      { id: 'bez1', defaultWidth: 195, minWidth: 100 },
+      { id: 'bez2', defaultWidth: 185, minWidth: 100 },
+      { id: 'beschr', defaultWidth: 225, minWidth: 100 },
+      { id: 'gesamt', defaultWidth: 125, minWidth: 82 },
+      { id: 'usages', defaultWidth: 380, minWidth: 160 },
+    ],
+    []
+  );
+
+  const { getWidth, startResize, resetColumn, resetAllColumns, totalWidth } = useColumnWidths(
+    'fasteners_list',
+    columns
+  );
+
+  const totalPieces = items.reduce((s, x) => s + x.totalAnzahl, 0);
+  const totalInBgPieces = items.reduce((s, x) => s + x.inBeistellBgAnzahl, 0);
+  const totalOutsideBgPieces = items.reduce((s, x) => s + x.outsideBeistellBgAnzahl, 0);
+  const totalOccurrences = items.reduce((s, x) => s + x.occurrencesCount, 0);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {/* Dedicated Fastener Filter & Scope Bar */}
+      <div className="toolbar-card">
+        <div className="toolbar-row" style={{ justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: '#0f766e', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Wrench size={15} />
+              Mengenumfang:
+            </span>
+            <div className="scope-segmented" role="group" aria-label="Mengenumfang Befestigungsmaterial">
+              <button
+                type="button"
+                className={`scope-seg-btn ${fastenerConfig.scopeMode === 'all' ? 'active' : ''}`}
+                onClick={() => onChangeScopeMode('all')}
+                title="Zählt ausnahmslos alle Befestigungsteile über die gesamte Stückliste (inkl. innerhalb von Beistell-Baugruppen)"
+              >
+                Alle Positionen (Gesamtsumme)
+              </button>
+              <button
+                type="button"
+                className={`scope-seg-btn ${fastenerConfig.scopeMode === 'inside_beistell_bg' ? 'active' : ''}`}
+                onClick={() => onChangeScopeMode('inside_beistell_bg')}
+                title="Nur Befestigungsmaterial innerhalb markierter Beistell-Baugruppen (für vorgelagerten Vormontage-Lieferanten)"
+              >
+                Nur in Beistell-BG (Vormontage)
+              </button>
+              <button
+                type="button"
+                className={`scope-seg-btn ${fastenerConfig.scopeMode === 'outside_beistell_bg' ? 'active' : ''}`}
+                onClick={() => onChangeScopeMode('outside_beistell_bg')}
+                title="Nur Befestigungsmaterial außerhalb von Beistell-Baugruppen (für Bandhersteller)"
+              >
+                Nur außerhalb Beistell-BG
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="btn" onClick={onOpenFilterModal}>
+              <SlidersHorizontal size={14} color="#0d9488" />
+              Befestigungsmaterial-Filter bearbeiten
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ background: '#0d9488', borderColor: '#0d9488' }}
+              disabled={items.length === 0}
+              onClick={onExportFastenersPdf}
+            >
+              <FileDown size={14} />
+              Schraubenliste als PDF
+            </button>
+          </div>
+        </div>
+
+        <div className="active-filters-strip" style={{ paddingTop: 8 }}>
+          <span style={{ fontWeight: 600, color: 'var(--ink-secondary)' }}>
+            Filter-Begriffe:
+          </span>
+          {fastenerConfig.keywords.length === 0 ? (
+            <span style={{ color: 'var(--ink-muted)', fontStyle: 'italic' }}>
+              Keine Begriffe definiert – klicken Sie auf „Befestigungsmaterial-Filter bearbeiten“.
+            </span>
+          ) : (
+            fastenerConfig.keywords.map((kw) => (
+              <span key={kw} className="keyword-chip">
+                {kw}
+                <button
+                  type="button"
+                  onClick={() => onRemoveKeyword(kw)}
+                  title="Suchbegriff entfernen"
+                >
+                  <X size={12} />
+                </button>
+              </span>
+            ))
+          )}
+          {fastenerConfig.excludedPartKeys.length > 0 && (
+            <span className="stat-pill">
+              {fastenerConfig.excludedPartKeys.length} Artikel manuell ausgeschlossen
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* KPIs */}
+      <div className="summary-kpi-grid">
+        <div className="kpi-card teal">
+          <div className="kpi-value">{items.length}</div>
+          <div className="kpi-label">Eindeutige Befestigungsartikel</div>
+        </div>
+        <div className="kpi-card teal">
+          <div className="kpi-value">{formatQty(totalPieces)}</div>
+          <div className="kpi-label">
+            {fastenerConfig.scopeMode === 'all'
+              ? 'Gesamtstückzahl (alle Positionen, ohne Abzug)'
+              : fastenerConfig.scopeMode === 'inside_beistell_bg'
+                ? 'Gesamtstückzahl (nur in Beistell-Baugruppen)'
+                : 'Gesamtstückzahl (nur außerhalb Beistell-BG)'}
+          </div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-value">{formatQty(totalInBgPieces)}</div>
+          <div className="kpi-label">Davon in Beistell-Baugruppen</div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-value">
+            {formatQty(totalOutsideBgPieces)}{' '}
+            <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--ink-muted)' }}>
+              ({totalOccurrences} Pos.)
+            </span>
+          </div>
+          <div className="kpi-label">Davon außerhalb Beistell-BG</div>
+        </div>
+      </div>
+
+      {/* Table */}
+      {items.length === 0 ? (
+        <div className="table-card">
+          <div className="empty-state">
+            <Wrench size={38} color="#0d9488" />
+            <h3>Keine Befestigungsteile im gewählten Umfang gefunden</h3>
+            <p>
+              {fastenerConfig.scopeMode === 'inside_beistell_bg'
+                ? 'Es sind aktuell keine Beistell-Baugruppen mit passenden Befestigungsteilen markiert, oder schalten Sie oben auf „Alle Positionen (Gesamtsumme)“ um.'
+                : 'Passen Sie die Suchbegriffe im Befestigungsmaterial-Filter an (z. B. Schraube, Scheibe, Mutter, Bohrschraube).'}
+            </p>
+            <button type="button" className="btn" onClick={onOpenFilterModal}>
+              <SlidersHorizontal size={14} />
+              Befestigungsmaterial-Filter öffnen
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="table-card">
+          <div className="table-scroll">
+            <table className="bom-table" style={{ width: Math.max(totalWidth, 980) }}>
+              <colgroup>
+                {columns.map((c) => (
+                  <col key={c.id} style={{ width: getWidth(c.id) }} />
+                ))}
+              </colgroup>
+              <thead>
+                <tr>
+                  <ResizableTh colId="pos" width={getWidth('pos')} onStartResize={startResize} onResetColumn={resetColumn}>
+                    Pos.
+                  </ResizableTh>
+                  <ResizableTh colId="bn" width={getWidth('bn')} onStartResize={startResize} onResetColumn={resetColumn}>
+                    Bauteilnummer
+                  </ResizableTh>
+                  <ResizableTh colId="bez1" width={getWidth('bez1')} onStartResize={startResize} onResetColumn={resetColumn}>
+                    Bezeichnung 1
+                  </ResizableTh>
+                  <ResizableTh colId="bez2" width={getWidth('bez2')} onStartResize={startResize} onResetColumn={resetColumn}>
+                    Bezeichnung 2 / Maße
+                  </ResizableTh>
+                  <ResizableTh colId="beschr" width={getWidth('beschr')} onStartResize={startResize} onResetColumn={resetColumn}>
+                    Beschreibung / Norm
+                  </ResizableTh>
+                  <ResizableTh
+                    colId="gesamt"
+                    width={getWidth('gesamt')}
+                    onStartResize={startResize}
+                    onResetColumn={resetColumn}
+                    className="num-col"
+                  >
+                    Gesamtmenge
+                  </ResizableTh>
+                  <ResizableTh colId="usages" width={getWidth('usages')} onStartResize={startResize} onResetColumn={resetColumn}>
+                    Verbauorte (Position & Menge)
+                  </ResizableTh>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((item, idx) => (
+                  <tr key={item.key}>
+                    <td className="mono" style={{ color: 'var(--ink-muted)' }}>
+                      {idx + 1}
+                    </td>
+                    <td>
+                      {item.isDoc ? (
+                        <span className="doc-badge">{item.bauteilnummer}</span>
+                      ) : (
+                        <span className="part-num">{item.bauteilnummer || '—'}</span>
+                      )}
+                    </td>
+                    <td style={{ fontWeight: 600 }}>{item.bezeichnung1 || '—'}</td>
+                    <td style={{ color: 'var(--ink-secondary)' }}>{item.bezeichnung2}</td>
+                    <td style={{ color: 'var(--ink-muted)', fontSize: 12.5 }}>{item.beschreibung}</td>
+                    <td
+                      className="qty-cell"
+                      style={{
+                        fontWeight: 700,
+                        fontSize: 14,
+                        color: '#115e59',
+                        background: '#f0fdfa',
+                      }}
+                    >
+                      <div>{formatQty(item.totalAnzahl)}</div>
+                      {fastenerConfig.scopeMode === 'all' &&
+                        item.inBeistellBgAnzahl > 0 &&
+                        item.outsideBeistellBgAnzahl > 0 && (
+                          <div style={{ fontSize: 10, fontWeight: 500, color: '#64748b' }}>
+                            {formatQty(item.inBeistellBgAnzahl)} BG /{' '}
+                            {formatQty(item.outsideBeistellBgAnzahl)} frei
+                          </div>
+                        )}
+                    </td>
+                    <td>
+                      <div className="usage-list">
+                        {item.usages.map((u) => (
+                          <div key={u.item.id} className="usage-pill">
+                            <MapPin size={11} color="#0d9488" style={{ flexShrink: 0 }} />
+                            <span className="mono" style={{ fontWeight: 600 }}>
+                              Pos {u.item.objekt}
+                            </span>
+                            <span className="usage-qty" style={{ color: '#0f766e' }}>
+                              ({formatQty(u.totalAnzahl)} Stk)
+                            </span>
+                            {u.coveredByBeistellBg && (
+                              <span className="covered-beistell-badge" style={{ padding: '1px 6px', fontSize: 10 }}>
+                                <Layers size={9} /> BG {u.coveredByBeistellBg.objekt}
+                              </span>
+                            )}
+                            <span className="usage-path">{u.parentLabel}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="table-footer-bar">
+            <span>Spaltenbreiten per Ziehen an der Kopfzeile anpassbar.</span>
+            <button type="button" className="btn btn-sm" onClick={resetAllColumns}>
+              <RotateCcw size={12} />
+              Spaltenbreiten zurücksetzen
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

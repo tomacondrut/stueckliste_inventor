@@ -17,8 +17,10 @@ function runAutoTable(doc: jsPDF, opts: UserOptions): void {
 }
 import type {
   AggregatedBeistellteil,
+  AggregatedFastener,
   AssemblyBeistellGroup,
   BeistellteilConfig,
+  FastenerConfig,
   ParsedBom,
   PdfExportOptions,
   SavedFilter,
@@ -26,6 +28,7 @@ import type {
 } from '../types/bom';
 import {
   buildAggregatedBeistellteile,
+  buildAggregatedFasteners,
   buildBeistellteileByAssembly,
   buildFlattenedTree,
   evaluateFilterVisibility,
@@ -53,6 +56,7 @@ function sanitizePdfText(input: string): string {
 export interface PdfExportContext {
   bom: ParsedBom;
   beistellConfig: BeistellteilConfig;
+  fastenerConfig: FastenerConfig;
   includeDoc: boolean;
   savedFilters: SavedFilter[];
   quickSearch: string;
@@ -89,9 +93,29 @@ export function generateSupplierPdf(
     ctx.includeDoc,
     ctx.sortMode
   );
+  const fasteners: AggregatedFastener[] = buildAggregatedFasteners(
+    ctx.bom,
+    ctx.fastenerConfig,
+    ctx.beistellConfig,
+    ctx.includeDoc,
+    ctx.sortMode
+  );
 
   const totalBeistellPieces = aggregated.reduce((acc, a) => acc + a.totalAnzahl, 0);
   const totalBeistellOccurrences = aggregated.reduce((acc, a) => acc + a.occurrencesCount, 0);
+  const totalFastenerPieces = fasteners.reduce((acc, f) => acc + f.totalAnzahl, 0);
+  const isFastenerOnlyReport =
+    options.includeFastenersList &&
+    !options.includeAggregatedBeistell &&
+    !options.includeByAssemblyBeistell &&
+    !options.includeFullBomHighlighted;
+
+  const fastenerScopeLabel =
+    ctx.fastenerConfig.scopeMode === 'all'
+      ? 'Alle Positionen (Gesamtsumme ohne Abzug, inkl. Beistell-BG)'
+      : ctx.fastenerConfig.scopeMode === 'inside_beistell_bg'
+        ? 'Nur innerhalb markierter Beistell-Baugruppen (Vormontage)'
+        : 'Nur außerhalb markierter Beistell-Baugruppen';
 
   // Palette
   const primaryDark: [number, number, number] = [15, 23, 42]; // Slate 900
@@ -113,7 +137,11 @@ export function generateSupplierPdf(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(14);
   doc.text(
-    sanitizePdfText('LIEFERANTEN-ÜBERSICHT: BEISTELLTEILE & STÜCKLISTE'),
+    sanitizePdfText(
+      isFastenerOnlyReport
+        ? 'BEFESTIGUNGSMATERIAL - GESAMTÜBERSICHT (SCHRAUBENLISTE)'
+        : 'LIEFERANTEN-ÜBERSICHT: BEISTELLTEILE & STÜCKLISTE'
+    ),
     marginX + 5,
     cursorY + 9
   );
@@ -186,31 +214,48 @@ export function generateSupplierPdf(
     cursorY += metaHeight + 4;
 
     // KPI Cards (4 boxes)
-    const kpis = [
-      { label: 'Beistell-Artikel (eindeutig)', value: String(aggregated.length) },
-      { label: 'Beistell-Positionen', value: String(totalBeistellOccurrences) },
-      { label: 'Gesamtstückzahl Beistellung', value: formatQty(totalBeistellPieces) },
-      { label: 'Betroffene Hauptbaugruppen', value: String(byAssembly.length) },
-    ];
+    const kpis = isFastenerOnlyReport
+      ? [
+          { label: 'Befestigungsartikel (eindeutig)', value: String(fasteners.length) },
+          {
+            label: 'Einbaupositionen gesamt',
+            value: String(fasteners.reduce((s, f) => s + f.occurrencesCount, 0)),
+          },
+          { label: 'Gesamtstückzahl Befestigung', value: formatQty(totalFastenerPieces) },
+          {
+            label: 'Filter-Begriffe aktiv',
+            value: String(ctx.fastenerConfig.keywords.length),
+          },
+        ]
+      : [
+          { label: 'Beistell-Artikel (eindeutig)', value: String(aggregated.length) },
+          { label: 'Beistell-Positionen', value: String(totalBeistellOccurrences) },
+          { label: 'Gesamtstückzahl Beistellung', value: formatQty(totalBeistellPieces) },
+          { label: 'Betroffene Hauptbaugruppen', value: String(byAssembly.length) },
+        ];
     const cardGap = 3;
     const cardW = (contentWidth - cardGap * 3) / 4;
     const cardH = 15;
+    const kpiFill: [number, number, number] = isFastenerOnlyReport ? [240, 253, 250] : amberBg;
+    const kpiStroke: [number, number, number] = isFastenerOnlyReport ? [13, 148, 136] : amberBorder;
+    const kpiValColor: [number, number, number] = isFastenerOnlyReport ? [17, 94, 89] : amberText;
+    const kpiLblColor: [number, number, number] = isFastenerOnlyReport ? [15, 118, 110] : [120, 53, 15];
 
     kpis.forEach((kpi, idx) => {
       const x = marginX + idx * (cardW + cardGap);
-      doc.setFillColor(...amberBg);
-      doc.setDrawColor(...amberBorder);
+      doc.setFillColor(...kpiFill);
+      doc.setDrawColor(...kpiStroke);
       doc.setLineWidth(0.35);
       doc.roundedRect(x, cursorY, cardW, cardH, 1.5, 1.5, 'FD');
 
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(13);
-      doc.setTextColor(...amberText);
+      doc.setTextColor(...kpiValColor);
       doc.text(sanitizePdfText(kpi.value), x + 4, cursorY + 7.5);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.5);
-      doc.setTextColor(120, 53, 15);
+      doc.setTextColor(...kpiLblColor);
       doc.text(sanitizePdfText(kpi.label), x + 4, cursorY + 12.5);
     });
 
@@ -335,10 +380,10 @@ export function generateSupplierPdf(
           fillColor: [255, 251, 235],
         },
         columnStyles: {
-          0: { cellWidth: 8, halign: 'center' },
-          1: { cellWidth: 22, fontStyle: 'bold' },
-          5: { cellWidth: 16, halign: 'right', fontStyle: 'bold', textColor: amberText },
-          6: { cellWidth: options.orientation === 'landscape' ? 82 : 52, fontSize: 7.2 },
+          0: { cellWidth: 13, halign: 'center', cellPadding: { top: 2, bottom: 2, left: 1.2, right: 1.2 } },
+          1: { cellWidth: 23, fontStyle: 'bold' },
+          5: { cellWidth: 19, halign: 'right', fontStyle: 'bold', textColor: amberText },
+          6: { cellWidth: options.orientation === 'landscape' ? 78 : 48, fontSize: 7.2 },
         },
       });
 
@@ -429,10 +474,10 @@ export function generateSupplierPdf(
             fontSize: 7.6,
           },
           columnStyles: {
-            0: { cellWidth: 20, fontStyle: 'bold' },
-            1: { cellWidth: 22, fontStyle: 'bold' },
-            5: { cellWidth: 16, halign: 'right' },
-            6: { cellWidth: 16, halign: 'right', fontStyle: 'bold', textColor: amberText },
+            0: { cellWidth: 26, fontStyle: 'bold' },
+            1: { cellWidth: 23, fontStyle: 'bold' },
+            5: { cellWidth: 18, halign: 'right' },
+            6: { cellWidth: 18, halign: 'right', fontStyle: 'bold', textColor: amberText },
           },
         });
 
@@ -442,9 +487,88 @@ export function generateSupplierPdf(
     }
   }
 
+  // --- SECTION: Fasteners (Befestigungsmaterial) ---
+  if (options.includeFastenersList) {
+    if ((options.includeAggregatedBeistell || options.includeByAssemblyBeistell) && cursorY > pageHeight - 55) {
+      doc.addPage();
+      cursorY = 14;
+    }
+
+    drawSectionHeading(
+      'Befestigungsmaterial - Gesamtübersicht',
+      `Umfang: ${fastenerScopeLabel} | Suchbegriffe: ${ctx.fastenerConfig.keywords.join(', ') || '-'}`
+    );
+
+    if (fasteners.length === 0) {
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(9);
+      doc.setTextColor(...slateMuted);
+      doc.text('Keine Befestigungsteile im gewählten Umfang vorhanden.', marginX + 4, cursorY + 3);
+      cursorY += 10;
+    } else {
+      const tealText: [number, number, number] = [17, 94, 89];
+      const body = fasteners.map((f, idx) => {
+        const usageLines = f.usages
+          .map(
+            (u) =>
+              `Pos ${u.item.objekt} (${formatQty(u.totalAnzahl)} Stk${u.coveredByBeistellBg ? ', in BG ' + u.coveredByBeistellBg.objekt : ''}): ${u.parentLabel}`
+          )
+          .join('\n');
+        return [
+          String(idx + 1),
+          sanitizePdfText(f.bauteilnummer || '-'),
+          sanitizePdfText(f.bezeichnung1 || '-'),
+          sanitizePdfText(f.bezeichnung2 || ''),
+          sanitizePdfText(f.beschreibung || ''),
+          formatQty(f.totalAnzahl),
+          sanitizePdfText(usageLines),
+        ];
+      });
+
+      runAutoTable(doc, {
+        startY: cursorY,
+        margin: { left: marginX, right: marginX, bottom: 14 },
+        head: [['Pos.', 'Bauteilnr.', 'Bezeichnung 1', 'Bezeichnung 2 / Maße', 'Beschreibung / Norm', 'Gesamt', 'Verbauorte (Position & Menge)']],
+        body,
+        theme: 'grid',
+        styles: {
+          font: 'helvetica',
+          fontSize: 7.8,
+          cellPadding: 2,
+          textColor: primaryDark,
+          lineColor: borderLight,
+          lineWidth: 0.2,
+          valign: 'top',
+        },
+        headStyles: {
+          fillColor: [15, 118, 110],
+          textColor: [255, 255, 255],
+          fontStyle: 'bold',
+          fontSize: 8,
+        },
+        alternateRowStyles: {
+          fillColor: [240, 253, 250],
+        },
+        columnStyles: {
+          0: { cellWidth: 13, halign: 'center', cellPadding: { top: 2, bottom: 2, left: 1.2, right: 1.2 } },
+          1: { cellWidth: 23, fontStyle: 'bold' },
+          5: { cellWidth: 19, halign: 'right', fontStyle: 'bold', textColor: tealText },
+          6: { cellWidth: options.orientation === 'landscape' ? 78 : 48, fontSize: 7.1 },
+        },
+      });
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      cursorY = ((doc as any).lastAutoTable?.finalY ?? cursorY) + 8;
+    }
+  }
+
   // --- SECTION: Full BOM Highlighted ---
   if (options.includeFullBomHighlighted) {
-    if (options.includeAggregatedBeistell || options.includeByAssemblyBeistell) {
+    if (
+      options.includeAggregatedBeistell ||
+      options.includeByAssemblyBeistell ||
+      options.includeFastenersList
+    ) {
       doc.addPage();
       cursorY = 14;
     }
@@ -530,11 +654,11 @@ export function generateSupplierPdf(
         fontSize: 7.4,
       },
       columnStyles: {
-        0: { cellWidth: options.orientation === 'landscape' ? 38 : 28 },
-        1: { cellWidth: 22 },
-        2: { cellWidth: 11, halign: 'right' },
-        3: { cellWidth: 12, halign: 'right' },
-        7: { cellWidth: 22, halign: 'center' },
+        0: { cellWidth: options.orientation === 'landscape' ? 44 : 34 },
+        1: { cellWidth: 23 },
+        2: { cellWidth: 14, halign: 'right' },
+        3: { cellWidth: 15, halign: 'right' },
+        7: { cellWidth: 23, halign: 'center' },
       },
       didParseCell: (data) => {
         if (data.section === 'body') {
@@ -591,5 +715,8 @@ export function generateSupplierPdf(
     .replace(/[^a-zA-Z0-9äöüÄÖÜß_-]+/g, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, 80);
-  doc.save(`${safeFileBase}_Beistellteile_Lieferantenuebersicht.pdf`);
+  const suffix = isFastenerOnlyReport
+    ? '_Befestigungsmaterial_Schraubenliste.pdf'
+    : '_Beistellteile_Lieferantenuebersicht.pdf';
+  doc.save(`${safeFileBase}${suffix}`);
 }

@@ -675,6 +675,7 @@ textarea {
   border-collapse: separate;
   border-spacing: 0;
   font-size: 13px;
+  table-layout: fixed;
 }
 
 .bom-table thead th {
@@ -688,11 +689,61 @@ textarea {
   text-align: left;
   padding: 9px 10px;
   border-bottom: 1px solid var(--border-strong);
+  border-right: 1px solid #e2e8f0;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+
+.bom-table thead th:last-child {
+  border-right: none;
 }
 
 .bom-table thead th.num-col {
   text-align: right;
+}
+
+.resizable-th {
+  position: relative;
+}
+
+.th-content {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.col-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 8px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.col-resize-handle::after {
+  content: '';
+  width: 2px;
+  height: 60%;
+  border-radius: 1px;
+  background: transparent;
+  transition: background-color 0.14s ease;
+}
+
+.col-resize-handle:hover::after,
+body.is-col-resizing .col-resize-handle:active::after {
+  background: var(--primary);
+}
+
+body.is-col-resizing {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 
 .bom-table tbody tr {
@@ -707,6 +758,113 @@ textarea {
   padding: 6px 10px;
   border-bottom: 1px solid #eef2f6;
   vertical-align: middle;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: break-word;
+}
+
+.table-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: var(--bg-subtle);
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+/* Fasteners (Befestigungsmaterial) theme accents */
+.view-tab.active.teal-tab {
+  color: #0f766e;
+}
+
+.badge-count.teal {
+  background: #0d9488;
+  color: #fff;
+}
+
+.kpi-card.teal {
+  background: #f0fdfa;
+  border-color: #99f6e4;
+}
+
+.kpi-card.teal .kpi-value {
+  color: #115e59;
+}
+
+.keyword-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #ccfbf1;
+  color: #115e59;
+  border: 1px solid #5eead4;
+}
+
+.keyword-chip button {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+}
+
+.suggestion-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  border: 1px dashed var(--border-strong);
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.suggestion-chip:hover {
+  background: #f0fdfa;
+  border-color: #0d9488;
+  color: #0f766e;
+}
+
+.scope-segmented {
+  display: inline-flex;
+  background: #e2e8f0;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  gap: 2px;
+  flex-wrap: wrap;
+}
+
+.scope-seg-btn {
+  border: none;
+  background: transparent;
+  padding: 5px 10px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.scope-seg-btn:hover {
+  color: var(--ink);
+}
+
+.scope-seg-btn.active {
+  background: #ffffff;
+  color: #0f766e;
+  box-shadow: var(--shadow-sm);
 }
 
 .bom-table tbody tr.row-depth-1 > td {

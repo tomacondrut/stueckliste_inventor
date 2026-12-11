@@ -13,19 +13,23 @@ import {
   FolderKanban,
   Download,
   FolderUp,
+  Wrench,
 } from 'lucide-react';
 import type {
   ActiveViewTab,
   AggregatedBeistellteil,
   BeistellteilConfig,
   BomItem,
+  FastenerConfig,
   ParsedBom,
   PdfExportOptions,
   SavedFilter,
   SortMode,
 } from './types/bom';
 import {
+  DEFAULT_FASTENER_CONFIG,
   buildAggregatedBeistellteile,
+  buildAggregatedFasteners,
   buildBeistellteileByAssembly,
   buildFlattenedTree,
   evaluateFilterVisibility,
@@ -46,8 +50,10 @@ import { UploadScreen } from './components/UploadScreen';
 import { BomTreeTable } from './components/BomTreeTable';
 import { BeistellAggregatedView } from './components/BeistellAggregatedView';
 import { BeistellByAssemblyView } from './components/BeistellByAssemblyView';
+import { FastenersView } from './components/FastenersView';
 import { FilterModal } from './components/FilterModal';
 import { BeistellModal } from './components/BeistellModal';
+import { FastenerFilterModal } from './components/FastenerFilterModal';
 import { PdfExportModal } from './components/PdfExportModal';
 
 const EMPTY_BEISTELL: BeistellteilConfig = {
@@ -71,14 +77,16 @@ export function App() {
   const [onlyBeistellteile, setOnlyBeistellteile] = useState<boolean>(false);
   const [beistellAssignScope, setBeistellAssignScope] = useState<'part' | 'position'>('part');
 
-  // Filters & Beistellteile
+  // Filters, Beistellteile & Fasteners
   const [savedFilters, setSavedFilters] = useState<SavedFilter[]>([]);
   const [beistellConfig, setBeistellConfig] = useState<BeistellteilConfig>(EMPTY_BEISTELL);
+  const [fastenerConfig, setFastenerConfig] = useState<FastenerConfig>(DEFAULT_FASTENER_CONFIG);
 
   // Modals
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [showBeistellModal, setShowBeistellModal] = useState(false);
-  const [showPdfModal, setShowPdfModal] = useState(false);
+  const [showFastenerModal, setShowFastenerModal] = useState(false);
+  const [pdfModalPreset, setPdfModalPreset] = useState<'supplier' | 'fasteners' | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const configInputRef = useRef<HTMLInputElement | null>(null);
@@ -101,9 +109,11 @@ export function App() {
       setIncludeDoc(restored.includeDoc);
       setSavedFilters(restored.savedFilters || []);
       setBeistellConfig(restored.beistellConfig || EMPTY_BEISTELL);
+      setFastenerConfig(restored.fastenerConfig || DEFAULT_FASTENER_CONFIG);
     } else {
       setIncludeDoc(false);
       setSavedFilters([]);
+      setFastenerConfig(DEFAULT_FASTENER_CONFIG);
       if (prefillDemoBeistell) {
         // Pre-mark a few realistic supplied parts in the synthetic demo so users see the highlight right away
         setBeistellConfig({
@@ -130,9 +140,10 @@ export function App() {
       includeDoc,
       savedFilters,
       beistellConfig,
+      fastenerConfig,
       updatedAt: Date.now(),
     });
-  }, [bom, includeDoc, savedFilters, beistellConfig]);
+  }, [bom, includeDoc, savedFilters, beistellConfig, fastenerConfig]);
 
   const handleFileSelected = useCallback(
     async (file: File) => {
@@ -168,6 +179,7 @@ export function App() {
         setIncludeDoc(Boolean(parsed.includeDoc));
         setSavedFilters(Array.isArray(parsed.savedFilters) ? parsed.savedFilters : []);
         setBeistellConfig(parsed.beistellConfig || EMPTY_BEISTELL);
+        if (parsed.fastenerConfig) setFastenerConfig(parsed.fastenerConfig);
       }
     } catch {
       alert('Die Konfigurationsdatei (JSON) konnte nicht geladen werden.');
@@ -266,6 +278,11 @@ export function App() {
     if (!bom) return [];
     return buildBeistellteileByAssembly(bom, beistellConfig, includeDoc, sortMode);
   }, [bom, beistellConfig, includeDoc, sortMode]);
+
+  const aggregatedFasteners = useMemo(() => {
+    if (!bom) return [];
+    return buildAggregatedFasteners(bom, fastenerConfig, beistellConfig, includeDoc, sortMode);
+  }, [bom, fastenerConfig, beistellConfig, includeDoc, sortMode]);
 
   const totalBeistellPieces = useMemo(
     () => aggregatedBeistellteile.reduce((acc, a) => acc + a.totalAnzahl, 0),
@@ -461,6 +478,7 @@ export function App() {
       generateSupplierPdf(options, {
         bom,
         beistellConfig,
+        fastenerConfig,
         includeDoc,
         savedFilters,
         quickSearch,
@@ -473,6 +491,7 @@ export function App() {
     [
       bom,
       beistellConfig,
+      fastenerConfig,
       includeDoc,
       savedFilters,
       quickSearch,
@@ -535,6 +554,7 @@ export function App() {
                   includeDoc,
                   savedFilters,
                   beistellConfig,
+                  fastenerConfig,
                   updatedAt: Date.now(),
                 })
               }
@@ -562,7 +582,7 @@ export function App() {
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => setShowPdfModal(true)}
+              onClick={() => setPdfModalPreset(activeTab === 'fasteners' ? 'fasteners' : 'supplier')}
             >
               <FileDown size={15} />
               PDF Export (Lieferant)
@@ -614,6 +634,17 @@ export function App() {
                 <FolderKanban size={15} />
                 Beistellteile – Nach Baugruppen
                 <span className="badge-count amber">{byAssemblyBeistellteile.length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'fasteners'}
+                className={`view-tab teal-tab ${activeTab === 'fasteners' ? 'active' : ''}`}
+                onClick={() => setActiveTab('fasteners')}
+              >
+                <Wrench size={15} />
+                Befestigungsmaterial
+                <span className="badge-count teal">{aggregatedFasteners.length}</span>
               </button>
             </div>
 
@@ -832,6 +863,24 @@ export function App() {
               onOpenBeistellModal={() => setShowBeistellModal(true)}
             />
           )}
+
+          {activeTab === 'fasteners' && (
+            <FastenersView
+              items={aggregatedFasteners}
+              fastenerConfig={fastenerConfig}
+              onChangeScopeMode={(mode) =>
+                setFastenerConfig((prev) => ({ ...prev, scopeMode: mode }))
+              }
+              onRemoveKeyword={(kw) =>
+                setFastenerConfig((prev) => ({
+                  ...prev,
+                  keywords: prev.keywords.filter((k) => k !== kw),
+                }))
+              }
+              onOpenFilterModal={() => setShowFastenerModal(true)}
+              onExportFastenersPdf={() => setPdfModalPreset('fasteners')}
+            />
+          )}
         </main>
       )}
 
@@ -864,16 +913,29 @@ export function App() {
         />
       )}
 
-      {bom && showPdfModal && (
+      {bom && showFastenerModal && (
+        <FastenerFilterModal
+          bom={bom}
+          includeDoc={includeDoc}
+          fastenerConfig={fastenerConfig}
+          onChangeConfig={setFastenerConfig}
+          onClose={() => setShowFastenerModal(false)}
+        />
+      )}
+
+      {bom && pdfModalPreset && (
         <PdfExportModal
           defaultProjectTitle={bom.fileName}
           aggregatedCount={aggregatedBeistellteile.length}
           assemblyGroupsCount={byAssemblyBeistellteile.length}
+          fastenersCount={aggregatedFasteners.length}
+          fastenerScopeMode={fastenerConfig.scopeMode}
+          preset={pdfModalPreset}
           currentDepthSlider={clampedDepthSlider}
           activeFiltersCount={activeFilters.length}
           includeDoc={includeDoc}
           onExport={handleExportPdf}
-          onClose={() => setShowPdfModal(false)}
+          onClose={() => setPdfModalPreset(null)}
         />
       )}
     </div>

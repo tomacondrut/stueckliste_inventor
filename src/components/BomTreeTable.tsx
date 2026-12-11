@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -6,10 +6,13 @@ import {
   PackagePlus,
   CornerDownRight,
   Layers,
+  RotateCcw,
 } from 'lucide-react';
 import type { BomItem } from '../types/bom';
 import type { FlattenedTreeRow } from '../utils/bomParser';
 import { formatQty } from '../utils/bomParser';
+import { useColumnWidths, type ColumnDef } from '../hooks/useColumnWidths';
+import { ResizableTh } from './ResizableTh';
 
 interface BomTreeTableProps {
   rows: FlattenedTreeRow[];
@@ -191,6 +194,26 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
   onToggleBeistellteil,
   extraHeaders,
 }) => {
+  const columns: ColumnDef[] = useMemo(
+    () => [
+      { id: 'objekt', defaultWidth: 245, minWidth: 120 },
+      { id: 'bauteilnummer', defaultWidth: 135, minWidth: 90 },
+      { id: 'anzahl', defaultWidth: 82, minWidth: 60 },
+      { id: 'gesamt', defaultWidth: 88, minWidth: 64 },
+      { id: 'bez1', defaultWidth: 230, minWidth: 100 },
+      { id: 'bez2', defaultWidth: 210, minWidth: 100 },
+      { id: 'beschr', defaultWidth: 230, minWidth: 100 },
+      ...extraHeaders.map((h) => ({ id: `extra_${h}`, defaultWidth: 150, minWidth: 80 })),
+      { id: 'beistell', defaultWidth: 175, minWidth: 120 },
+    ],
+    [extraHeaders]
+  );
+
+  const { getWidth, startResize, resetColumn, resetAllColumns, totalWidth } = useColumnWidths(
+    'bom_tree',
+    columns
+  );
+
   if (rows.length === 0) {
     return (
       <div className="table-card">
@@ -208,28 +231,94 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
   return (
     <div className="table-card">
       <div className="table-scroll">
-        <table className="bom-table">
+        <table className="bom-table" style={{ width: Math.max(totalWidth, 980) }}>
+          <colgroup>
+            {columns.map((c) => (
+              <col key={c.id} style={{ width: getWidth(c.id) }} />
+            ))}
+          </colgroup>
           <thead>
             <tr>
-              <th style={{ minWidth: 210 }}>Objekt (Hierarchie)</th>
-              <th style={{ minWidth: 125 }}>Bauteilnummer</th>
-              <th className="num-col" style={{ width: 78 }} title="Menge je übergeordneter Baugruppe">
-                Anzahl
-              </th>
-              <th
+              <ResizableTh
+                colId="objekt"
+                width={getWidth('objekt')}
+                onStartResize={startResize}
+                onResetColumn={resetColumn}
+              >
+                Objekt (Hierarchie)
+              </ResizableTh>
+              <ResizableTh
+                colId="bauteilnummer"
+                width={getWidth('bauteilnummer')}
+                onStartResize={startResize}
+                onResetColumn={resetColumn}
+              >
+                Bauteilnummer
+              </ResizableTh>
+              <ResizableTh
+                colId="anzahl"
+                width={getWidth('anzahl')}
+                onStartResize={startResize}
+                onResetColumn={resetColumn}
                 className="num-col"
-                style={{ width: 84 }}
+                title="Menge je übergeordneter Baugruppe"
+              >
+                Anzahl
+              </ResizableTh>
+              <ResizableTh
+                colId="gesamt"
+                width={getWidth('gesamt')}
+                onStartResize={startResize}
+                onResetColumn={resetColumn}
+                className="num-col"
                 title="Gesamtmenge über alle Baugruppen-Ebenen"
               >
                 Gesamt
-              </th>
-              <th style={{ minWidth: 190 }}>Bezeichnung 1</th>
-              <th style={{ minWidth: 165 }}>Bezeichnung 2 / Maße</th>
-              <th style={{ minWidth: 180 }}>Beschreibung</th>
+              </ResizableTh>
+              <ResizableTh
+                colId="bez1"
+                width={getWidth('bez1')}
+                onStartResize={startResize}
+                onResetColumn={resetColumn}
+              >
+                Bezeichnung 1
+              </ResizableTh>
+              <ResizableTh
+                colId="bez2"
+                width={getWidth('bez2')}
+                onStartResize={startResize}
+                onResetColumn={resetColumn}
+              >
+                Bezeichnung 2 / Maße
+              </ResizableTh>
+              <ResizableTh
+                colId="beschr"
+                width={getWidth('beschr')}
+                onStartResize={startResize}
+                onResetColumn={resetColumn}
+              >
+                Beschreibung
+              </ResizableTh>
               {extraHeaders.map((h) => (
-                <th key={h}>{h}</th>
+                <ResizableTh
+                  key={h}
+                  colId={`extra_${h}`}
+                  width={getWidth(`extra_${h}`)}
+                  onStartResize={startResize}
+                  onResetColumn={resetColumn}
+                >
+                  {h}
+                </ResizableTh>
               ))}
-              <th style={{ textAlign: 'right', minWidth: 145 }}>Beistellteil</th>
+              <ResizableTh
+                colId="beistell"
+                width={getWidth('beistell')}
+                onStartResize={startResize}
+                onResetColumn={resetColumn}
+                style={{ textAlign: 'right' }}
+              >
+                Beistellteil
+              </ResizableTh>
             </tr>
           </thead>
           <tbody>
@@ -248,6 +337,16 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
             ))}
           </tbody>
         </table>
+      </div>
+      <div className="table-footer-bar">
+        <span>
+          Tipp: Spaltenränder in der Kopfzeile ziehen, um die Breite anzupassen (Doppelklick setzt
+          einzelne Spalte zurück).
+        </span>
+        <button type="button" className="btn btn-sm" onClick={resetAllColumns}>
+          <RotateCcw size={12} />
+          Spaltenbreiten zurücksetzen
+        </button>
       </div>
     </div>
   );

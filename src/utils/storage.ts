@@ -1,4 +1,4 @@
-import type { BeistellteilConfig, SavedFilter } from '../types/bom';
+import type { BeistellteilConfig, FastenerConfig, SavedFilter } from '../types/bom';
 
 export interface PersistedProjectState {
   version: 1;
@@ -6,6 +6,7 @@ export interface PersistedProjectState {
   includeDoc: boolean;
   savedFilters: SavedFilter[];
   beistellConfig: BeistellteilConfig;
+  fastenerConfig?: FastenerConfig;
   updatedAt: number;
 }
 

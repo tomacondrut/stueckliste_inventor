@@ -1,7 +1,9 @@
-import React from 'react';
-import { PackageCheck, Trash2, PlusCircle, MapPin, Info, Layers } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { PackageCheck, Trash2, PlusCircle, MapPin, Info, Layers, RotateCcw } from 'lucide-react';
 import type { AggregatedBeistellteil } from '../types/bom';
 import { formatQty } from '../utils/bomParser';
+import { useColumnWidths, type ColumnDef } from '../hooks/useColumnWidths';
+import { ResizableTh } from './ResizableTh';
 
 interface BeistellAggregatedViewProps {
   items: AggregatedBeistellteil[];
@@ -18,6 +20,26 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
   onRemoveAggregated,
   onOpenBeistellModal,
 }) => {
+  const columns: ColumnDef[] = useMemo(
+    () => [
+      { id: 'pos', defaultWidth: 54, minWidth: 42 },
+      { id: 'bn', defaultWidth: 130, minWidth: 85 },
+      { id: 'bez1', defaultWidth: 200, minWidth: 100 },
+      { id: 'bez2', defaultWidth: 175, minWidth: 95 },
+      { id: 'beschr', defaultWidth: 185, minWidth: 95 },
+      { id: 'gesamt', defaultWidth: 105, minWidth: 75 },
+      { id: 'usages', defaultWidth: 370, minWidth: 160 },
+      { id: 'note', defaultWidth: 180, minWidth: 100 },
+      { id: 'actions', defaultWidth: 52, minWidth: 44 },
+    ],
+    []
+  );
+
+  const { getWidth, startResize, resetColumn, resetAllColumns, totalWidth } = useColumnWidths(
+    'beistell_agg',
+    columns
+  );
+
   const totalPieces = items.reduce((sum, item) => sum + item.totalAnzahl, 0);
   const totalOccurrences = items.reduce((sum, item) => sum + item.occurrencesCount, 0);
   const totalSubsumedPieces = items.reduce((sum, item) => sum + item.subsumedTotalAnzahl, 0);
@@ -81,20 +103,45 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
 
       <div className="table-card">
         <div className="table-scroll">
-          <table className="bom-table">
+          <table className="bom-table" style={{ width: Math.max(totalWidth, 980) }}>
+            <colgroup>
+              {columns.map((c) => (
+                <col key={c.id} style={{ width: getWidth(c.id) }} />
+              ))}
+            </colgroup>
             <thead>
               <tr>
-                <th style={{ width: 42 }}>#</th>
-                <th style={{ minWidth: 120 }}>Bauteilnummer</th>
-                <th style={{ minWidth: 175 }}>Bezeichnung 1</th>
-                <th style={{ minWidth: 150 }}>Bezeichnung 2 / Maße</th>
-                <th style={{ minWidth: 160 }}>Beschreibung</th>
-                <th className="num-col" style={{ width: 95 }}>
+                <ResizableTh colId="pos" width={getWidth('pos')} onStartResize={startResize} onResetColumn={resetColumn}>
+                  #
+                </ResizableTh>
+                <ResizableTh colId="bn" width={getWidth('bn')} onStartResize={startResize} onResetColumn={resetColumn}>
+                  Bauteilnummer
+                </ResizableTh>
+                <ResizableTh colId="bez1" width={getWidth('bez1')} onStartResize={startResize} onResetColumn={resetColumn}>
+                  Bezeichnung 1
+                </ResizableTh>
+                <ResizableTh colId="bez2" width={getWidth('bez2')} onStartResize={startResize} onResetColumn={resetColumn}>
+                  Bezeichnung 2 / Maße
+                </ResizableTh>
+                <ResizableTh colId="beschr" width={getWidth('beschr')} onStartResize={startResize} onResetColumn={resetColumn}>
+                  Beschreibung
+                </ResizableTh>
+                <ResizableTh
+                  colId="gesamt"
+                  width={getWidth('gesamt')}
+                  onStartResize={startResize}
+                  onResetColumn={resetColumn}
+                  className="num-col"
+                >
                   Gesamtmenge
-                </th>
-                <th style={{ minWidth: 320 }}>Verbaut in (Baugruppen & Positionen)</th>
-                <th style={{ minWidth: 170 }}>Hinweis (PDF)</th>
-                <th style={{ width: 46 }}></th>
+                </ResizableTh>
+                <ResizableTh colId="usages" width={getWidth('usages')} onStartResize={startResize} onResetColumn={resetColumn}>
+                  Verbaut in (Baugruppen & Positionen)
+                </ResizableTh>
+                <ResizableTh colId="note" width={getWidth('note')} onStartResize={startResize} onResetColumn={resetColumn}>
+                  Hinweis (PDF)
+                </ResizableTh>
+                <th style={{ width: getWidth('actions') }}></th>
               </tr>
             </thead>
             <tbody>
@@ -190,6 +237,13 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
               })}
             </tbody>
           </table>
+        </div>
+        <div className="table-footer-bar">
+          <span>Spaltenbreiten per Ziehen an der Kopfzeile anpassbar.</span>
+          <button type="button" className="btn btn-sm" onClick={resetAllColumns}>
+            <RotateCcw size={12} />
+            Spaltenbreiten zurücksetzen
+          </button>
         </div>
       </div>
     </div>

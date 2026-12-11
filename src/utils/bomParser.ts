@@ -1,9 +1,11 @@
 import * as XLSX from 'xlsx';
 import type {
   AggregatedBeistellteil,
+  AggregatedFastener,
   AssemblyBeistellGroup,
   BeistellteilConfig,
   BomItem,
+  FastenerConfig,
   ParsedBom,
   SavedFilter,
   SortMode,
@@ -829,4 +831,216 @@ export function getExpandedIdsForDepth(bom: ParsedBom, targetDepth: number): Set
     }
   }
   return expanded;
+}
+
+export const DEFAULT_FASTENER_SUGGESTIONS: string[] = [
+  'Schraube',
+  'Scheibe',
+  'Mutter',
+  'Bohrschraube',
+  'Gewindestange',
+  'U-Scheibe',
+  'Federring',
+  'Splint',
+  'Niet',
+  'Dübel',
+  'Sicherungsring',
+  'Bolzen',
+];
+
+export const DEFAULT_FASTENER_CONFIG: FastenerConfig = {
+  keywords: ['Schraube', 'Scheibe', 'Mutter', 'Bohrschraube', 'Gewindestange'],
+  excludedPartKeys: [],
+  extraIncludedPartKeys: [],
+  scopeMode: 'all',
+};
+
+/**
+ * Checks whether an item matches any of the configured fastener keywords.
+ */
+export function matchesFastenerKeywords(item: BomItem, keywords: string[]): boolean {
+  if (keywords.length === 0) return false;
+  const hay = `${item.bauteilnummer} ${item.bezeichnung1} ${item.bezeichnung2} ${item.beschreibung}`.toLowerCase();
+  for (const rawKw of keywords) {
+    const kw = rawKw.trim().toLowerCase();
+    if (kw && hay.includes(kw)) return true;
+  }
+  return false;
+}
+
+export interface FastenerCandidatePart {
+  key: string;
+  bauteilnummer: string;
+  bezeichnung1: string;
+  bezeichnung2: string;
+  beschreibung: string;
+  isDoc: boolean;
+  totalAnzahlAll: number;
+  occurrencesCount: number;
+  matchedByKeyword: boolean;
+  isSelected: boolean;
+}
+
+/**
+ * Returns all unique parts that match the fastener keywords OR were manually included,
+ * with their checked/unchecked status for the Befestigungsmaterial filter manager.
+ */
+export function getFastenerCandidateParts(
+  bom: ParsedBom,
+  fastenerConfig: FastenerConfig,
+  includeDoc: boolean
+): FastenerCandidatePart[] {
+  const excludedSet = new Set(fastenerConfig.excludedPartKeys);
+  const extraSet = new Set(fastenerConfig.extraIncludedPartKeys);
+  const map = new Map<string, FastenerCandidatePart>();
+
+  for (const item of bom.items) {
+    if (!includeDoc && item.isDoc) continue;
+    const key = getPartGroupKey(item);
+    const byKw = matchesFastenerKeywords(item, fastenerConfig.keywords);
+    const byExtra = extraSet.has(key);
+    if (!byKw && !byExtra) continue;
+
+    const existing = map.get(key);
+    if (existing) {
+      existing.occurrencesCount += 1;
+      existing.totalAnzahlAll = roundQty(existing.totalAnzahlAll + item.totalAnzahl);
+      if (byKw) existing.matchedByKeyword = true;
+    } else {
+      map.set(key, {
+        key,
+        bauteilnummer: item.bauteilnummer,
+        bezeichnung1: item.bezeichnung1,
+        bezeichnung2: item.bezeichnung2,
+        beschreibung: item.beschreibung,
+        isDoc: item.isDoc,
+        totalAnzahlAll: item.totalAnzahl,
+        occurrencesCount: 1,
+        matchedByKeyword: byKw,
+        isSelected: !excludedSet.has(key),
+      });
+    }
+  }
+
+  return Array.from(map.values()).sort((a, b) => {
+    const cmp = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
+      numeric: true,
+      sensitivity: 'base',
+    });
+    if (cmp !== 0) return cmp;
+    return a.bezeichnung2.localeCompare(b.bezeichnung2, 'de', {
+      numeric: true,
+      sensitivity: 'base',
+    });
+  });
+}
+
+/**
+ * Aggregates all selected fasteners according to fastenerConfig.scopeMode:
+ * - 'all': counts EVERY occurrence across the entire BOM (including inside Beistell-Baugruppen!)
+ * - 'inside_beistell_bg': counts only fasteners inside Beistell-Baugruppen (for upstream supplier)
+ * - 'outside_beistell_bg': counts only fasteners outside Beistell-Baugruppen (for belt manufacturer)
+ */
+export function buildAggregatedFasteners(
+  bom: ParsedBom,
+  fastenerConfig: FastenerConfig,
+  beistellConfig: BeistellteilConfig,
+  includeDoc: boolean,
+  sortMode: SortMode
+): AggregatedFastener[] {
+  const excludedSet = new Set(fastenerConfig.excludedPartKeys);
+  const extraSet = new Set(fastenerConfig.extraIncludedPartKeys);
+  const map = new Map<string, AggregatedFastener>();
+
+  for (const item of bom.items) {
+    if (!includeDoc && item.isDoc) continue;
+    const key = getPartGroupKey(item);
+    if (excludedSet.has(key)) continue;
+
+    const isMatch =
+      extraSet.has(key) || matchesFastenerKeywords(item, fastenerConfig.keywords);
+    if (!isMatch) continue;
+
+    const coveringBg = getBeistellteilAncestor(item, bom, beistellConfig, includeDoc);
+    if (fastenerConfig.scopeMode === 'inside_beistell_bg' && coveringBg === null) {
+      continue;
+    }
+    if (fastenerConfig.scopeMode === 'outside_beistell_bg' && coveringBg !== null) {
+      continue;
+    }
+
+    const parentItem = item.parentId ? bom.byId[item.parentId] : null;
+    const usage = {
+      item,
+      parentLabel: parentItem ? formatShortItemLabel(parentItem) : 'Hauptebene (Ebene 1)',
+      fullPath:
+        item.ancestorPathLabels.length > 0
+          ? item.ancestorPathLabels.join(' > ')
+          : 'Hauptebene (Ebene 1)',
+      anzahlPerParent: item.anzahl,
+      totalAnzahl: item.totalAnzahl,
+      coveredByBeistellBg: coveringBg,
+    };
+
+    const inBgQty = coveringBg ? item.totalAnzahl : 0;
+    const outBgQty = coveringBg ? 0 : item.totalAnzahl;
+
+    const existing = map.get(key);
+    if (existing) {
+      existing.totalAnzahl = roundQty(existing.totalAnzahl + item.totalAnzahl);
+      existing.occurrencesCount += 1;
+      existing.inBeistellBgCount += coveringBg ? 1 : 0;
+      existing.inBeistellBgAnzahl = roundQty(existing.inBeistellBgAnzahl + inBgQty);
+      existing.outsideBeistellBgAnzahl = roundQty(existing.outsideBeistellBgAnzahl + outBgQty);
+      existing.usages.push(usage);
+    } else {
+      map.set(key, {
+        key,
+        bauteilnummer: item.bauteilnummer,
+        bezeichnung1: item.bezeichnung1,
+        bezeichnung2: item.bezeichnung2,
+        beschreibung: item.beschreibung,
+        isDoc: item.isDoc,
+        totalAnzahl: item.totalAnzahl,
+        occurrencesCount: 1,
+        inBeistellBgCount: coveringBg ? 1 : 0,
+        inBeistellBgAnzahl: inBgQty,
+        outsideBeistellBgAnzahl: outBgQty,
+        usages: [usage],
+      });
+    }
+  }
+
+  const list = Array.from(map.values());
+  list.sort((a, b) => {
+    if (sortMode === 'partnumber_asc') {
+      return a.bauteilnummer.localeCompare(b.bauteilnummer, 'de', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+    }
+    const dir = sortMode === 'alpha_desc' ? -1 : 1;
+    const cmp1 = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
+      numeric: true,
+      sensitivity: 'base',
+    });
+    if (cmp1 !== 0) return cmp1 * dir;
+    const cmp2 = a.bezeichnung2.localeCompare(b.bezeichnung2, 'de', {
+      numeric: true,
+      sensitivity: 'base',
+    });
+    if (cmp2 !== 0) return cmp2 * dir;
+    return a.bauteilnummer.localeCompare(b.bauteilnummer, 'de', {
+      numeric: true,
+      sensitivity: 'base',
+    });
+  });
+
+  for (const f of list) {
+    f.usages.sort((u1, u2) =>
+      comparePathSegments(u1.item.pathSegments, u2.item.pathSegments)
+    );
+  }
+
+  return list;
 }

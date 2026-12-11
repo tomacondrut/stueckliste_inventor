@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import { FileDown, X, CheckCircle2 } from 'lucide-react';
-import type { PdfExportOptions } from '../types/bom';
+import type { FastenerScopeMode, PdfExportOptions } from '../types/bom';
 
 interface PdfExportModalProps {
   defaultProjectTitle: string;
   aggregatedCount: number;
   assemblyGroupsCount: number;
+  fastenersCount: number;
+  fastenerScopeMode: FastenerScopeMode;
+  preset: 'supplier' | 'fasteners';
   currentDepthSlider: number;
   activeFiltersCount: number;
   includeDoc: boolean;
@@ -17,6 +20,9 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   defaultProjectTitle,
   aggregatedCount,
   assemblyGroupsCount,
+  fastenersCount,
+  fastenerScopeMode,
+  preset,
   currentDepthSlider,
   activeFiltersCount,
   includeDoc,
@@ -24,6 +30,14 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   onClose,
 }) => {
   const todayStr = new Date().toLocaleDateString('de-DE');
+  const isFastenerPreset = preset === 'fasteners';
+
+  const scopeText =
+    fastenerScopeMode === 'all'
+      ? 'Alle Positionen (Gesamtsumme ohne Abzug)'
+      : fastenerScopeMode === 'inside_beistell_bg'
+        ? 'Nur in Beistell-Baugruppen (Vormontage)'
+        : 'Nur außerhalb Beistell-Baugruppen';
 
   const [options, setOptions] = useState<PdfExportOptions>({
     projectTitle: defaultProjectTitle.replace(/\.xlsx?$/i, ''),
@@ -31,12 +45,14 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     supplierName: '',
     authorName: '',
     dateStr: todayStr,
-    generalNote:
-      'Alle farblich (gelb/amber) markierten Positionen sind Beistellteile und werden durch uns beigestellt.',
+    generalNote: isFastenerPreset
+      ? `Gesamtübersicht Befestigungsmaterial (${scopeText}).`
+      : 'Alle farblich (gelb/amber) markierten Positionen sind Beistellteile und werden durch uns beigestellt.',
     includeSummaryHeader: true,
-    includeAggregatedBeistell: true,
-    includeByAssemblyBeistell: true,
-    includeFullBomHighlighted: true,
+    includeAggregatedBeistell: !isFastenerPreset,
+    includeByAssemblyBeistell: !isFastenerPreset,
+    includeFastenersList: isFastenerPreset,
+    includeFullBomHighlighted: !isFastenerPreset,
     fullBomRespectCurrentFilters: true,
     fullBomRespectCurrentDepth: false,
     orientation: 'landscape',
@@ -45,6 +61,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   const canExport =
     options.includeAggregatedBeistell ||
     options.includeByAssemblyBeistell ||
+    options.includeFastenersList ||
     options.includeFullBomHighlighted;
 
   const update = <K extends keyof PdfExportOptions>(key: K, val: PdfExportOptions[K]) => {
@@ -175,6 +192,25 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                 <div className="section-check-desc">
                   Aufschlüsselung je Hauptbaugruppe mit exaktem Einbauort und Mengen pro Baugruppe
                   sowie Gesamtmenge.
+                </div>
+              </div>
+            </label>
+
+            <label
+              className={`section-check-card ${options.includeFastenersList ? 'checked' : ''}`}
+            >
+              <input
+                type="checkbox"
+                checked={options.includeFastenersList}
+                onChange={(e) => update('includeFastenersList', e.target.checked)}
+              />
+              <div>
+                <div className="section-check-title">
+                  Befestigungsmaterial – Schrauben- & Normteileliste ({fastenersCount} Artikel)
+                </div>
+                <div className="section-check-desc">
+                  Aktiver Umfang: <strong>{scopeText}</strong>. Listet alle gefilterten Schrauben,
+                  Scheiben, Muttern usw. mit Gesamtstückzahl und Verbauorten.
                 </div>
               </div>
             </label>
