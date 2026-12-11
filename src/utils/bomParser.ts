@@ -1,0 +1,745 @@
+import * as XLSX from 'xlsx';
+import type {
+  AggregatedBeistellteil,
+  AssemblyBeistellGroup,
+  BeistellteilConfig,
+  BomItem,
+  ParsedBom,
+  SavedFilter,
+  SortMode,
+} from '../types/bom';
+
+/**
+ * Natural numeric path parser for Inventor "Objekt" column like "1.12.3.1"
+ */
+export function parsePathSegments(objekt: string): number[] {
+  return objekt
+    .trim()
+    .split('.')
+    .map((seg) => {
+      const parsed = parseInt(seg.trim(), 10);
+      return Number.isNaN(parsed) ? 0 : parsed;
+    });
+}
+
+export function comparePathSegments(a: number[], b: number[]): number {
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const va = a[i] ?? -1;
+    const vb = b[i] ?? -1;
+    if (va !== vb) return va - vb;
+  }
+  return 0;
+}
+
+export function isDocNumber(bauteilnummer: string): boolean {
+  const trimmed = bauteilnummer.trim();
+  if (!trimmed) return false;
+  return /^DOC/i.test(trimmed);
+}
+
+/**
+ * Generates a stable grouping key for a part (used by Filter Popup and Beistellteile aggregation)
+ */
+export function getPartGroupKey(item: BomItem): string {
+  const bn = item.bauteilnummer.trim();
+  if (bn) return `BN:${bn}`;
+  return `NO_BN:${item.bezeichnung1.trim()}|${item.bezeichnung2.trim()}`;
+}
+
+function normalizeHeader(h: unknown): string {
+  return String(h ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '');
+}
+
+function parseNumber(val: unknown): { num: number; raw: string } {
+  if (typeof val === 'number' && !Number.isNaN(val)) {
+    return { num: val, raw: String(val) };
+  }
+  const raw = String(val ?? '').trim();
+  if (!raw) return { num: 1, raw: '1' };
+  const cleaned = raw.replace(',', '.').match(/-?\d+(\.\d+)?/);
+  if (cleaned) {
+    const num = parseFloat(cleaned[0]);
+    return { num: Number.isNaN(num) ? 1 : num, raw };
+  }
+  return { num: 1, raw };
+}
+
+/**
+ * Parses an ArrayBuffer of an Inventor Excel/CSV export into a full hierarchical ParsedBom.
+ */
+export function parseBomArrayBuffer(buffer: ArrayBuffer, fileName: string): ParsedBom {
+  const workbook = XLSX.read(buffer, { type: 'array' });
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) {
+    throw new Error('Die Excel-Datei enthält kein Arbeitsblatt.');
+  }
+  const sheet = workbook.Sheets[sheetName];
+  const rawRows: unknown[][] = XLSX.utils.sheet_to_json(sheet, {
+    header: 1,
+    defval: '',
+    raw: true,
+  });
+
+  if (rawRows.length < 2) {
+    throw new Error('Die Stückliste enthält zu wenige Zeilen.');
+  }
+
+  // Locate header row (usually row 0, or first row containing "Objekt" / "Item")
+  let headerRowIdx = 0;
+  for (let i = 0; i < Math.min(10, rawRows.length); i++) {
+    const row = rawRows[i];
+    if (
+      row.some((cell) => {
+        const n = normalizeHeader(cell);
+        return n === 'objekt' || n === 'item' || n === 'pos' || n === 'position';
+      })
+    ) {
+      headerRowIdx = i;
+      break;
+    }
+  }
+
+  const headerRow = rawRows[headerRowIdx].map((c) => String(c ?? '').trim());
+  const normHeaders = headerRow.map(normalizeHeader);
+
+  const findCol = (candidates: string[], fallback: number): number => {
+    for (const cand of candidates) {
+      const idx = normHeaders.findIndex((h) => h === cand || h.includes(cand));
+      if (idx !== -1) return idx;
+    }
+    return fallback;
+  };
+
+  const colObjekt = findCol(['objekt', 'item', 'pos', 'position', 'ebene'], 0);
+  const colBauteil = findCol(
+    ['bauteilnummer', 'artikelnummer', 'partnumber', 'teilenummer', 'artikelnr', 'bauteilnr'],
+    1
+  );
+  const colAnzahl = findCol(['anzahl', 'menge', 'qty', 'quantity', 'stk', 'stueckzahl'], 2);
+  const colBez1 = findCol(
+    ['rotbezeichnung1', 'bezeichnung1', 'bezeichnung', 'benennung', 'titel', 'title', 'name'],
+    4
+  );
+  const colBez2 = findCol(
+    ['rotbezeichnung2', 'bezeichnung2', 'abmessung', 'dimension', 'norm', 'groesse'],
+    5
+  );
+  const colBeschr = findCol(
+    ['rotbeschreibung', 'beschreibung', 'description', 'werkstoff', 'material', 'bemerkung'],
+    6
+  );
+
+  const knownCols = new Set([colObjekt, colBauteil, colAnzahl, colBez1, colBez2, colBeschr]);
+  const extraColIndices: { idx: number; name: string }[] = [];
+  headerRow.forEach((h, idx) => {
+    if (!knownCols.has(idx) && h.trim() !== '') {
+      extraColIndices.push({ idx, name: h.trim() });
+    }
+  });
+
+  const items: BomItem[] = [];
+  const byId: Record<string, BomItem> = {};
+  const idCounter: Record<string, number> = {};
+
+  for (let r = headerRowIdx + 1; r < rawRows.length; r++) {
+    const row = rawRows[r];
+    if (!row) continue;
+    const objektRaw = String(row[colObjekt] ?? '').trim();
+    if (!objektRaw) continue;
+
+    // Ensure unique ID even if malformed duplicate Objekt occurs
+    let id = objektRaw;
+    if (idCounter[id] !== undefined) {
+      idCounter[id] += 1;
+      id = `${objektRaw}#${idCounter[id]}`;
+    } else {
+      idCounter[id] = 0;
+    }
+
+    const segments = parsePathSegments(objektRaw);
+    const depth = segments.length;
+    const parentObj = depth > 1 ? objektRaw.split('.').slice(0, -1).join('.') : null;
+    const topLevelId = objektRaw.split('.')[0];
+
+    const bauteilnummer = String(row[colBauteil] ?? '').trim();
+    const { num: anzahl, raw: anzahlRaw } = parseNumber(row[colAnzahl]);
+    const bezeichnung1 = String(row[colBez1] ?? '').trim();
+    const bezeichnung2 = String(row[colBez2] ?? '').trim();
+    const beschreibung = String(row[colBeschr] ?? '').trim();
+
+    const extraColumns: Record<string, string> = {};
+    for (const ec of extraColIndices) {
+      const val = String(row[ec.idx] ?? '').trim();
+      if (val) extraColumns[ec.name] = val;
+    }
+
+    const doc = isDocNumber(bauteilnummer);
+    const hasArt = bauteilnummer.length > 0 && !doc;
+
+    const searchText = [
+      objektRaw,
+      bauteilnummer,
+      bezeichnung1,
+      bezeichnung2,
+      beschreibung,
+      ...Object.values(extraColumns),
+    ]
+      .join(' ')
+      .toLowerCase();
+
+    const item: BomItem = {
+      id,
+      objekt: objektRaw,
+      pathSegments: segments,
+      depth,
+      parentId: parentObj,
+      topLevelId,
+      bauteilnummer,
+      anzahl,
+      anzahlRaw,
+      totalAnzahl: anzahl,
+      bezeichnung1,
+      bezeichnung2,
+      beschreibung,
+      extraColumns,
+      isDoc: doc,
+      hasArtikelnummer: hasArt,
+      childrenIds: [],
+      ancestorPathIds: [],
+      ancestorPathLabels: [],
+      searchText,
+      rowIndex: r,
+    };
+
+    items.push(item);
+    byId[item.id] = item;
+  }
+
+  // Link parent-child relationships
+  const rootIds: string[] = [];
+  for (const item of items) {
+    if (item.parentId && byId[item.parentId]) {
+      byId[item.parentId].childrenIds.push(item.id);
+    } else {
+      item.parentId = null;
+      rootIds.push(item.id);
+    }
+  }
+
+  // Compute cumulative totalAnzahl and ancestor breadcrumbs via DFS from roots
+  const computeDerived = (
+    nodeId: string,
+    parentTotalQty: number,
+    ancestorIds: string[],
+    ancestorLabels: string[]
+  ) => {
+    const node = byId[nodeId];
+    if (!node) return;
+    node.totalAnzahl = roundQty(parentTotalQty * node.anzahl);
+    node.ancestorPathIds = ancestorIds;
+    node.ancestorPathLabels = ancestorLabels;
+
+    const label = formatShortItemLabel(node);
+    const nextIds = [...ancestorIds, node.id];
+    const nextLabels = [...ancestorLabels, label];
+
+    for (const childId of node.childrenIds) {
+      computeDerived(childId, node.totalAnzahl, nextIds, nextLabels);
+    }
+  };
+
+  for (const rootId of rootIds) {
+    computeDerived(rootId, 1, [], []);
+  }
+
+  // Stats
+  let maxDepth = 1;
+  let docRows = 0;
+  let artikelRows = 0;
+  let emptyPartNumberRows = 0;
+  const uniqueParts = new Set<string>();
+
+  for (const item of items) {
+    if (item.depth > maxDepth) maxDepth = item.depth;
+    if (item.isDoc) docRows++;
+    else if (item.hasArtikelnummer) artikelRows++;
+    else emptyPartNumberRows++;
+    if (item.bauteilnummer) uniqueParts.add(item.bauteilnummer);
+  }
+
+  return {
+    fileName,
+    sheetName,
+    items,
+    byId,
+    rootIds,
+    maxDepth,
+    extraHeaders: extraColIndices.map((e) => e.name),
+    stats: {
+      totalRows: items.length,
+      docRows,
+      artikelRows,
+      emptyPartNumberRows,
+      uniquePartNumbers: uniqueParts.size,
+      topLevelCount: rootIds.length,
+    },
+  };
+}
+
+export function roundQty(n: number): number {
+  return Math.round(n * 10000) / 10000;
+}
+
+export function formatQty(n: number): string {
+  if (Number.isInteger(n)) return String(n);
+  return n.toLocaleString('de-DE', { maximumFractionDigits: 3 });
+}
+
+export function formatShortItemLabel(item: BomItem): string {
+  const parts: string[] = [item.objekt];
+  if (item.bezeichnung1) parts.push(item.bezeichnung1);
+  if (item.bauteilnummer) parts.push(`(${item.bauteilnummer})`);
+  return parts.join(' ');
+}
+
+/**
+ * Determines if an item is marked as a Beistellteil
+ */
+export function isItemBeistellteil(item: BomItem, config: BeistellteilConfig): boolean {
+  if (config.excludedPositions.includes(item.id)) return false;
+  if (config.suppliedPositions.includes(item.id)) return true;
+  if (item.bauteilnummer && config.suppliedPartNumbers.includes(item.bauteilnummer)) return true;
+  return false;
+}
+
+export function getBeistellteilNote(item: BomItem, config: BeistellteilConfig): string {
+  return config.notes[item.id] || (item.bauteilnummer ? config.notes[item.bauteilnummer] : '') || '';
+}
+
+/**
+ * Evaluates which items pass the DOC setting and active SavedFilters.
+ * Returns:
+ * - directMatchIds: items that directly pass all filters
+ * - visibleIds: directMatchIds plus ancestor IDs needed to keep the tree connected when include_only filters are active
+ */
+export function evaluateFilterVisibility(
+  bom: ParsedBom,
+  includeDoc: boolean,
+  savedFilters: SavedFilter[],
+  quickSearch: string,
+  onlyBeistellteile: boolean,
+  beistellConfig: BeistellteilConfig
+): {
+  visibleIds: Set<string>;
+  contextOnlyIds: Set<string>;
+  directMatchCount: number;
+  effectiveMaxDepth: number;
+} {
+  const activeFilters = savedFilters.filter((f) => f.enabled);
+  const excludeFilters = activeFilters.filter((f) => f.mode === 'exclude_unchecked');
+  const includeFilters = activeFilters.filter((f) => f.mode === 'include_only_checked');
+
+  // Precompute excluded & included sets per filter
+  const excludedByPart = new Set<string>();
+  const excludedByPos = new Set<string>();
+  for (const f of excludeFilters) {
+    const checked = new Set(f.checkedKeys);
+    for (const k of f.matchedKeys) {
+      if (!checked.has(k)) {
+        if (f.groupMode === 'by_part') excludedByPart.add(k);
+        else excludedByPos.add(k);
+      }
+    }
+  }
+
+  const trimmedQuick = quickSearch.trim().toLowerCase();
+  const quickTokens = trimmedQuick ? trimmedQuick.split(/\s+/).filter(Boolean) : [];
+
+  const passesBaseRules = (item: BomItem): boolean => {
+    if (!includeDoc && item.isDoc) return false;
+
+    // Exclude filters
+    const partKey = getPartGroupKey(item);
+    if (excludedByPart.has(partKey) || excludedByPos.has(item.id)) {
+      return false;
+    }
+
+    // Include-only filters: if any include_only filter is active, item must be checked in ALL active include_only filters
+    for (const f of includeFilters) {
+      const checked = new Set(f.checkedKeys);
+      const key = f.groupMode === 'by_part' ? partKey : item.id;
+      if (!checked.has(key)) return false;
+    }
+
+    if (onlyBeistellteile && !isItemBeistellteil(item, beistellConfig)) {
+      return false;
+    }
+
+    if (quickTokens.length > 0) {
+      for (const tok of quickTokens) {
+        if (!item.searchText.includes(tok)) return false;
+      }
+    }
+
+    return true;
+  };
+
+  // First determine items hidden because an ancestor was explicitly excluded (or DOC hidden)
+  const hardHidden = new Set<string>();
+  const checkHardHidden = (itemId: string, parentHidden: boolean) => {
+    const item = bom.byId[itemId];
+    if (!item) return;
+    const partKey = getPartGroupKey(item);
+    const selfHardHidden =
+      parentHidden ||
+      (!includeDoc && item.isDoc) ||
+      excludedByPart.has(partKey) ||
+      excludedByPos.has(item.id);
+    if (selfHardHidden) {
+      hardHidden.add(itemId);
+    }
+    for (const cid of item.childrenIds) {
+      checkHardHidden(cid, selfHardHidden);
+    }
+  };
+  for (const rid of bom.rootIds) {
+    checkHardHidden(rid, false);
+  }
+
+  const directMatches = new Set<string>();
+  const hasNarrowingFilter =
+    includeFilters.length > 0 || quickTokens.length > 0 || onlyBeistellteile;
+
+  for (const item of bom.items) {
+    if (hardHidden.has(item.id)) continue;
+    if (passesBaseRules(item)) {
+      directMatches.add(item.id);
+    }
+  }
+
+  const visibleIds = new Set<string>(directMatches);
+  const contextOnlyIds = new Set<string>();
+
+  if (hasNarrowingFilter) {
+    // Keep ancestors of matched items so hierarchy remains navigable
+    for (const id of directMatches) {
+      const item = bom.byId[id];
+      if (!item) continue;
+      for (const ancId of item.ancestorPathIds) {
+        if (!hardHidden.has(ancId) && !visibleIds.has(ancId)) {
+          visibleIds.add(ancId);
+          contextOnlyIds.add(ancId);
+        }
+      }
+    }
+  }
+
+  let effectiveMaxDepth = 1;
+  for (const id of visibleIds) {
+    const d = bom.byId[id]?.depth ?? 1;
+    if (d > effectiveMaxDepth) effectiveMaxDepth = d;
+  }
+
+  return {
+    visibleIds,
+    contextOnlyIds,
+    directMatchCount: directMatches.size,
+    effectiveMaxDepth,
+  };
+}
+
+export function sortItemIds(ids: string[], byId: Record<string, BomItem>, sortMode: SortMode): string[] {
+  const arr = [...ids];
+  arr.sort((idA, idB) => {
+    const a = byId[idA];
+    const b = byId[idB];
+    if (!a || !b) return 0;
+
+    if (sortMode === 'numbering') {
+      return comparePathSegments(a.pathSegments, b.pathSegments);
+    }
+    if (sortMode === 'alpha_asc' || sortMode === 'alpha_desc') {
+      const dir = sortMode === 'alpha_asc' ? 1 : -1;
+      const cmp1 = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      if (cmp1 !== 0) return cmp1 * dir;
+      const cmp2 = a.bezeichnung2.localeCompare(b.bezeichnung2, 'de', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      if (cmp2 !== 0) return cmp2 * dir;
+      return comparePathSegments(a.pathSegments, b.pathSegments);
+    }
+    if (sortMode === 'partnumber_asc') {
+      const cmp = a.bauteilnummer.localeCompare(b.bauteilnummer, 'de', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      if (cmp !== 0) return cmp;
+      return comparePathSegments(a.pathSegments, b.pathSegments);
+    }
+    return 0;
+  });
+  return arr;
+}
+
+export interface FlattenedTreeRow {
+  item: BomItem;
+  visibleChildrenCount: number;
+  hasVisibleChildren: boolean;
+  isExpanded: boolean;
+  isContextOnly: boolean;
+  isBeistellteil: boolean;
+  hasBeistellteilDescendant: boolean;
+  isInsideBeistellteilAncestor: boolean;
+}
+
+/**
+ * Produces the flat ordered list of rows to display in the hierarchical table.
+ */
+export function buildFlattenedTree(
+  bom: ParsedBom,
+  visibleIds: Set<string>,
+  contextOnlyIds: Set<string>,
+  expandedIds: Set<string>,
+  sortMode: SortMode,
+  beistellConfig: BeistellteilConfig,
+  autoExpandAll = false
+): FlattenedTreeRow[] {
+  // Precompute whether each node has any visible Beistellteil descendant
+  const hasBeistellDescendant = new Set<string>();
+  const computeBeistellFlag = (id: string): boolean => {
+    const item = bom.byId[id];
+    if (!item || !visibleIds.has(id)) return false;
+    let found = false;
+    for (const cid of item.childrenIds) {
+      if (!visibleIds.has(cid)) continue;
+      const childItem = bom.byId[cid];
+      const childSelf = childItem ? isItemBeistellteil(childItem, beistellConfig) : false;
+      const childSub = computeBeistellFlag(cid);
+      if (childSelf || childSub) found = true;
+    }
+    if (found) hasBeistellDescendant.add(id);
+    return found;
+  };
+  for (const rid of bom.rootIds) {
+    computeBeistellFlag(rid);
+  }
+
+  const rows: FlattenedTreeRow[] = [];
+
+  const walk = (ids: string[], insideBeistellAncestor: boolean) => {
+    const filtered = ids.filter((id) => visibleIds.has(id));
+    const sorted = sortItemIds(filtered, bom.byId, sortMode);
+
+    for (const id of sorted) {
+      const item = bom.byId[id];
+      if (!item) continue;
+      const visChildren = item.childrenIds.filter((cid) => visibleIds.has(cid));
+      const hasVisChildren = visChildren.length > 0;
+      const isExpanded = hasVisChildren && (autoExpandAll || expandedIds.has(id));
+      const isBeistell = isItemBeistellteil(item, beistellConfig);
+
+      rows.push({
+        item,
+        visibleChildrenCount: visChildren.length,
+        hasVisibleChildren: hasVisChildren,
+        isExpanded,
+        isContextOnly: contextOnlyIds.has(id),
+        isBeistellteil: isBeistell,
+        hasBeistellteilDescendant: hasBeistellDescendant.has(id),
+        isInsideBeistellteilAncestor: insideBeistellAncestor,
+      });
+
+      if (isExpanded) {
+        walk(visChildren, insideBeistellAncestor || isBeistell);
+      }
+    }
+  };
+
+  walk(bom.rootIds, false);
+  return rows;
+}
+
+/**
+ * Computes aggregated Beistellteile across all assemblies (respecting DOC toggle & active exclude filters).
+ */
+export function buildAggregatedBeistellteile(
+  bom: ParsedBom,
+  beistellConfig: BeistellteilConfig,
+  includeDoc: boolean,
+  sortMode: SortMode
+): AggregatedBeistellteil[] {
+  const map = new Map<string, AggregatedBeistellteil>();
+
+  for (const item of bom.items) {
+    if (!includeDoc && item.isDoc) continue;
+    if (!isItemBeistellteil(item, beistellConfig)) continue;
+
+    const key = getPartGroupKey(item);
+    const parentItem = item.parentId ? bom.byId[item.parentId] : null;
+    const topItem = bom.byId[item.topLevelId] ?? item;
+
+    const usage = {
+      item,
+      parentLabel: parentItem ? formatShortItemLabel(parentItem) : 'Hauptebene (Ebene 1)',
+      topLevelLabel: formatShortItemLabel(topItem),
+      fullPath:
+        item.ancestorPathLabels.length > 0
+          ? item.ancestorPathLabels.join(' > ')
+          : 'Hauptebene (Ebene 1)',
+      anzahlPerParent: item.anzahl,
+      totalAnzahl: item.totalAnzahl,
+    };
+
+    const existing = map.get(key);
+    if (existing) {
+      existing.totalAnzahl = roundQty(existing.totalAnzahl + item.totalAnzahl);
+      existing.occurrencesCount += 1;
+      existing.usages.push(usage);
+      if (!existing.note) {
+        existing.note = getBeistellteilNote(item, beistellConfig);
+      }
+    } else {
+      map.set(key, {
+        key,
+        bauteilnummer: item.bauteilnummer,
+        bezeichnung1: item.bezeichnung1,
+        bezeichnung2: item.bezeichnung2,
+        beschreibung: item.beschreibung,
+        isDoc: item.isDoc,
+        totalAnzahl: item.totalAnzahl,
+        occurrencesCount: 1,
+        note: getBeistellteilNote(item, beistellConfig),
+        usages: [usage],
+      });
+    }
+  }
+
+  const list = Array.from(map.values());
+  list.sort((a, b) => {
+    if (sortMode === 'alpha_asc' || sortMode === 'alpha_desc') {
+      const dir = sortMode === 'alpha_asc' ? 1 : -1;
+      const cmp = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      if (cmp !== 0) return cmp * dir;
+    }
+    return a.bauteilnummer.localeCompare(b.bauteilnummer, 'de', {
+      numeric: true,
+      sensitivity: 'base',
+    });
+  });
+
+  // Sort usages inside each aggregated part by Objekt path
+  for (const agg of list) {
+    agg.usages.sort((u1, u2) =>
+      comparePathSegments(u1.item.pathSegments, u2.item.pathSegments)
+    );
+  }
+
+  return list;
+}
+
+/**
+ * Computes Beistellteile grouped by top-level assembly (separat pro Baugruppe).
+ */
+export function buildBeistellteileByAssembly(
+  bom: ParsedBom,
+  beistellConfig: BeistellteilConfig,
+  includeDoc: boolean,
+  sortMode: SortMode
+): AssemblyBeistellGroup[] {
+  const groupMap = new Map<string, AssemblyBeistellGroup>();
+
+  for (const item of bom.items) {
+    if (!includeDoc && item.isDoc) continue;
+    if (!isItemBeistellteil(item, beistellConfig)) continue;
+
+    const topItem = bom.byId[item.topLevelId] ?? item;
+    const directParent = item.parentId ? bom.byId[item.parentId] : null;
+    const relativePath =
+      item.ancestorPathLabels.length > 1
+        ? item.ancestorPathLabels.slice(1).join(' > ')
+        : item.depth === 1
+          ? 'Direkt auf Hauptebene'
+          : 'Direkt in Hauptbaugruppe';
+
+    const entry = {
+      item,
+      directParentLabel: directParent ? formatShortItemLabel(directParent) : 'Hauptebene',
+      relativePath,
+      anzahlPerParent: item.anzahl,
+      totalAnzahl: item.totalAnzahl,
+      note: getBeistellteilNote(item, beistellConfig),
+    };
+
+    const existing = groupMap.get(topItem.id);
+    if (existing) {
+      existing.entries.push(entry);
+      existing.totalPieces = roundQty(existing.totalPieces + item.totalAnzahl);
+    } else {
+      groupMap.set(topItem.id, {
+        assemblyItem: topItem,
+        entries: [entry],
+        totalPieces: item.totalAnzahl,
+        uniquePartsCount: 0,
+      });
+    }
+  }
+
+  const groups = Array.from(groupMap.values());
+  for (const g of groups) {
+    const uniq = new Set(g.entries.map((e) => getPartGroupKey(e.item)));
+    g.uniquePartsCount = uniq.size;
+    g.entries.sort((a, b) => {
+      if (sortMode === 'alpha_asc' || sortMode === 'alpha_desc') {
+        const dir = sortMode === 'alpha_asc' ? 1 : -1;
+        const cmp = a.item.bezeichnung1.localeCompare(b.item.bezeichnung1, 'de', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+        if (cmp !== 0) return cmp * dir;
+      }
+      return comparePathSegments(a.item.pathSegments, b.item.pathSegments);
+    });
+  }
+
+  groups.sort((a, b) => {
+    if (sortMode === 'alpha_asc' || sortMode === 'alpha_desc') {
+      const dir = sortMode === 'alpha_asc' ? 1 : -1;
+      const cmp = a.assemblyItem.bezeichnung1.localeCompare(b.assemblyItem.bezeichnung1, 'de', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      if (cmp !== 0) return cmp * dir;
+    }
+    return comparePathSegments(a.assemblyItem.pathSegments, b.assemblyItem.pathSegments);
+  });
+
+  return groups;
+}
+
+/**
+ * Compute all node IDs that should be expanded so that every item up to `targetDepth` is visible.
+ * Depth 1 => no nodes expanded (only level 1 visible).
+ * Depth 2 => all level 1 nodes expanded (levels 1 & 2 visible).
+ * Depth k => all nodes with depth < k expanded.
+ */
+export function getExpandedIdsForDepth(bom: ParsedBom, targetDepth: number): Set<string> {
+  const expanded = new Set<string>();
+  if (targetDepth <= 1) return expanded;
+  for (const item of bom.items) {
+    if (item.depth < targetDepth && item.childrenIds.length > 0) {
+      expanded.add(item.id);
+    }
+  }
+  return expanded;
+}

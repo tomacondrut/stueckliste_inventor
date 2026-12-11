@@ -1,0 +1,380 @@
+import React, { useMemo, useState } from 'react';
+import { PackageCheck, Search, X, CheckSquare, Square } from 'lucide-react';
+import type { BeistellteilConfig, BomItem, ParsedBom } from '../types/bom';
+import { formatQty, getBeistellteilNote, isItemBeistellteil } from '../utils/bomParser';
+
+interface BeistellModalProps {
+  bom: ParsedBom;
+  includeDoc: boolean;
+  beistellConfig: BeistellteilConfig;
+  onSetPartBeistellteil: (bauteilnummer: string, enabled: boolean) => void;
+  onSetPositionBeistellteil: (item: BomItem, enabled: boolean) => void;
+  onBatchSetParts: (bauteilnummern: string[], enabled: boolean) => void;
+  onBatchSetPositions: (items: BomItem[], enabled: boolean) => void;
+  onUpdateNote: (key: string, note: string) => void;
+  onClearAll: () => void;
+  onClose: () => void;
+}
+
+interface PartRow {
+  bauteilnummer: string;
+  bezeichnung1: string;
+  bezeichnung2: string;
+  beschreibung: string;
+  occurrences: BomItem[];
+  totalAnzahl: number;
+  isDoc: boolean;
+  allSelected: boolean;
+  someSelected: boolean;
+}
+
+export const BeistellModal: React.FC<BeistellModalProps> = ({
+  bom,
+  includeDoc,
+  beistellConfig,
+  onSetPartBeistellteil,
+  onSetPositionBeistellteil,
+  onBatchSetParts,
+  onBatchSetPositions,
+  onUpdateNote,
+  onClearAll,
+  onClose,
+}) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [scope, setScope] = useState<'by_part' | 'by_position'>('by_part');
+  const [onlySelectedTab, setOnlySelectedTab] = useState(false);
+
+  const visibleBomItems = useMemo(
+    () => bom.items.filter((i) => includeDoc || !i.isDoc),
+    [bom.items, includeDoc]
+  );
+
+  const partRows: PartRow[] = useMemo(() => {
+    const map = new Map<string, PartRow>();
+    for (const item of visibleBomItems) {
+      if (!item.bauteilnummer) continue;
+      const existing = map.get(item.bauteilnummer);
+      if (existing) {
+        existing.occurrences.push(item);
+        existing.totalAnzahl =
+          Math.round((existing.totalAnzahl + item.totalAnzahl) * 10000) / 10000;
+      } else {
+        map.set(item.bauteilnummer, {
+          bauteilnummer: item.bauteilnummer,
+          bezeichnung1: item.bezeichnung1,
+          bezeichnung2: item.bezeichnung2,
+          beschreibung: item.beschreibung,
+          occurrences: [item],
+          totalAnzahl: item.totalAnzahl,
+          isDoc: item.isDoc,
+          allSelected: false,
+          someSelected: false,
+        });
+      }
+    }
+
+    const q = searchQuery.trim().toLowerCase();
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+    const result: PartRow[] = [];
+
+    for (const row of map.values()) {
+      const selectedCount = row.occurrences.filter((o) =>
+        isItemBeistellteil(o, beistellConfig)
+      ).length;
+      row.allSelected = selectedCount === row.occurrences.length && selectedCount > 0;
+      row.someSelected = selectedCount > 0;
+
+      if (onlySelectedTab && !row.someSelected) continue;
+
+      if (tokens.length > 0) {
+        const hay =
+          `${row.bauteilnummer} ${row.bezeichnung1} ${row.bezeichnung2} ${row.beschreibung}`.toLowerCase();
+        if (!tokens.every((t) => hay.includes(t))) continue;
+      }
+      result.push(row);
+    }
+
+    result.sort((a, b) => {
+      if (a.someSelected !== b.someSelected) return a.someSelected ? -1 : 1;
+      return a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+    });
+
+    return result;
+  }, [visibleBomItems, beistellConfig, searchQuery, onlySelectedTab]);
+
+  const positionRows: BomItem[] = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+
+    return visibleBomItems.filter((item) => {
+      if (onlySelectedTab && !isItemBeistellteil(item, beistellConfig)) return false;
+      if (tokens.length > 0 && !tokens.every((t) => item.searchText.includes(t))) return false;
+      return true;
+    });
+  }, [visibleBomItems, beistellConfig, searchQuery, onlySelectedTab]);
+
+  const totalSelectedPositions = useMemo(
+    () => visibleBomItems.filter((i) => isItemBeistellteil(i, beistellConfig)).length,
+    [visibleBomItems, beistellConfig]
+  );
+
+  const displayedCount = scope === 'by_part' ? partRows.length : positionRows.length;
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <div>
+            <h3>
+              <PackageCheck size={18} color="#d97706" />
+              Beistellteile definieren
+            </h3>
+            <p>
+              Wählen Sie alle Artikel oder Einzelpositionen aus, die von uns beigestellt
+              (mitgeliefert) werden. Optional können Sie je Artikel einen Hinweis für den
+              Lieferanten hinterlegen.
+            </p>
+          </div>
+          <button type="button" className="modal-close-btn" onClick={onClose} aria-label="Schließen">
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div className="search-box" style={{ flex: 1, maxWidth: 'none', minWidth: 240 }}>
+              <Search size={15} />
+              <input
+                type="text"
+                className="text-input"
+                placeholder="Bauteile suchen (z.B. Flanschlager, Motor, Schalter, 75559)..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                autoFocus
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="search-clear-btn"
+                  onClick={() => setSearchQuery('')}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+
+            <select
+              className="select-input"
+              value={scope}
+              onChange={(e) => setScope(e.target.value as 'by_part' | 'by_position')}
+            >
+              <option value="by_part">Nach Bauteilnummer (alle Vorkommen)</option>
+              <option value="by_position">Nach Einzelposition (Objekt-Nr.)</option>
+            </select>
+
+            <div className="view-tabs" style={{ padding: 2 }}>
+              <button
+                type="button"
+                className={`view-tab ${!onlySelectedTab ? 'active' : ''}`}
+                style={{ padding: '5px 10px', fontSize: 12 }}
+                onClick={() => setOnlySelectedTab(false)}
+              >
+                Alle ({displayedCount})
+              </button>
+              <button
+                type="button"
+                className={`view-tab amber-tab ${onlySelectedTab ? 'active' : ''}`}
+                style={{ padding: '5px 10px', fontSize: 12 }}
+                onClick={() => setOnlySelectedTab(true)}
+              >
+                Nur Beistellteile ({totalSelectedPositions} Pos.)
+              </button>
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              flexWrap: 'wrap',
+            }}
+          >
+            <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+              Angezeigt: <strong>{displayedCount}</strong>{' '}
+              {scope === 'by_part' ? 'eindeutige Artikel' : 'Positionen'}
+              {displayedCount > 250 && ' (erste 250 angezeigt – Suche eingrenzen)'}
+            </span>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {searchQuery.trim() && displayedCount > 0 && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-amber"
+                    onClick={() => {
+                      if (scope === 'by_part') {
+                        onBatchSetParts(
+                          partRows.map((r) => r.bauteilnummer),
+                          true
+                        );
+                      } else {
+                        onBatchSetPositions(positionRows, true);
+                      }
+                    }}
+                  >
+                    <CheckSquare size={13} /> Alle Treffer als Beistellteil
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      if (scope === 'by_part') {
+                        onBatchSetParts(
+                          partRows.map((r) => r.bauteilnummer),
+                          false
+                        );
+                      } else {
+                        onBatchSetPositions(positionRows, false);
+                      }
+                    }}
+                  >
+                    <Square size={13} /> Treffer abwählen
+                  </button>
+                </>
+              )}
+              {totalSelectedPositions > 0 && (
+                <button type="button" className="btn btn-sm btn-danger-ghost" onClick={onClearAll}>
+                  Alle Beistellteile zurücksetzen
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div style={{ flex: 1, overflowY: 'auto', minHeight: 280, maxHeight: '52vh' }}>
+            {displayedCount === 0 ? (
+              <div className="empty-state" style={{ padding: '40px 16px' }}>
+                <h3>Keine Einträge gefunden</h3>
+                <p>Passen Sie den Suchbegriff oder den Filter-Tab an.</p>
+              </div>
+            ) : scope === 'by_part' ? (
+              <div className="result-list">
+                {partRows.slice(0, 250).map((row) => (
+                  <div
+                    key={row.bauteilnummer}
+                    className={`result-item ${row.someSelected ? 'is-selected-amber' : ''}`}
+                    style={{ cursor: 'default' }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={row.someSelected}
+                      onChange={(e) => onSetPartBeistellteil(row.bauteilnummer, e.target.checked)}
+                    />
+                    <div className="result-main">
+                      <div className="result-top-line">
+                        {row.isDoc ? (
+                          <span className="doc-badge">{row.bauteilnummer}</span>
+                        ) : (
+                          <span className="part-num">{row.bauteilnummer}</span>
+                        )}
+                        <span style={{ fontWeight: 600 }}>{row.bezeichnung1 || '—'}</span>
+                        <span className="badge-count subtle">
+                          {row.occurrences.length}× verbaut · Ges. {formatQty(row.totalAnzahl)} Stk
+                        </span>
+                      </div>
+                      <div className="result-sub-line">
+                        {[row.bezeichnung2, row.beschreibung].filter(Boolean).join(' · ')}
+                      </div>
+                      {row.someSelected && (
+                        <div style={{ marginTop: 6 }}>
+                          <input
+                            type="text"
+                            className="text-input"
+                            style={{ width: '100%', padding: '4px 8px', fontSize: 12 }}
+                            placeholder="Optionaler Lieferanten-Hinweis (z.B. Anlieferung KW 14)..."
+                            value={beistellConfig.notes[row.bauteilnummer] || ''}
+                            onChange={(e) => onUpdateNote(row.bauteilnummer, e.target.value)}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="result-list">
+                {positionRows.slice(0, 250).map((item) => {
+                  const selected = isItemBeistellteil(item, beistellConfig);
+                  const note = getBeistellteilNote(item, beistellConfig);
+                  return (
+                    <div
+                      key={item.id}
+                      className={`result-item ${selected ? 'is-selected-amber' : ''}`}
+                      style={{ cursor: 'default' }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        onChange={(e) => onSetPositionBeistellteil(item, e.target.checked)}
+                      />
+                      <div className="result-main">
+                        <div className="result-top-line">
+                          <span className="mono" style={{ fontWeight: 700, color: 'var(--primary)' }}>
+                            Pos {item.objekt}
+                          </span>
+                          {item.isDoc ? (
+                            <span className="doc-badge">{item.bauteilnummer}</span>
+                          ) : (
+                            <span className="part-num">{item.bauteilnummer || 'ohne Nr.'}</span>
+                          )}
+                          <span style={{ fontWeight: 600 }}>{item.bezeichnung1 || '—'}</span>
+                          <span className="badge-count subtle">
+                            Anz. {formatQty(item.anzahl)} · Ges. {formatQty(item.totalAnzahl)}
+                          </span>
+                        </div>
+                        <div className="result-sub-line">
+                          {[
+                            item.bezeichnung2,
+                            item.ancestorPathLabels.length > 0
+                              ? `Pfad: ${item.ancestorPathLabels.join(' > ')}`
+                              : 'Hauptebene',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </div>
+                        {selected && (
+                          <div style={{ marginTop: 6 }}>
+                            <input
+                              type="text"
+                              className="text-input"
+                              style={{ width: '100%', padding: '4px 8px', fontSize: 12 }}
+                              placeholder="Optionaler Hinweis für diese Position..."
+                              value={note}
+                              onChange={(e) => onUpdateNote(item.id, e.target.value)}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="modal-footer">
+          <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+            Aktuell markiert: <strong style={{ color: 'var(--amber-dark)' }}>{totalSelectedPositions} Positionen</strong> als Beistellteil
+          </span>
+          <button type="button" className="btn btn-amber" onClick={onClose}>
+            Fertig
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

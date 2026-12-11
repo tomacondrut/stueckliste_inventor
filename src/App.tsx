@@ -1,0 +1,883 @@
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Layers,
+  Filter,
+  PackageCheck,
+  FileDown,
+  Upload,
+  Search,
+  X,
+  ArrowUpDown,
+  ListTree,
+  TableProperties,
+  FolderKanban,
+  Download,
+  FolderUp,
+} from 'lucide-react';
+import type {
+  ActiveViewTab,
+  AggregatedBeistellteil,
+  BeistellteilConfig,
+  BomItem,
+  ParsedBom,
+  PdfExportOptions,
+  SavedFilter,
+  SortMode,
+} from './types/bom';
+import {
+  buildAggregatedBeistellteile,
+  buildBeistellteileByAssembly,
+  buildFlattenedTree,
+  evaluateFilterVisibility,
+  formatQty,
+  getExpandedIdsForDepth,
+  isItemBeistellteil,
+  parseBomArrayBuffer,
+} from './utils/bomParser';
+import { createDemoBom } from './utils/demoData';
+import { generateSupplierPdf } from './utils/pdfExporter';
+import {
+  exportProjectConfigJson,
+  loadProjectState,
+  saveProjectState,
+  type PersistedProjectState,
+} from './utils/storage';
+import { UploadScreen } from './components/UploadScreen';
+import { BomTreeTable } from './components/BomTreeTable';
+import { BeistellAggregatedView } from './components/BeistellAggregatedView';
+import { BeistellByAssemblyView } from './components/BeistellByAssemblyView';
+import { FilterModal } from './components/FilterModal';
+import { BeistellModal } from './components/BeistellModal';
+import { PdfExportModal } from './components/PdfExportModal';
+
+const EMPTY_BEISTELL: BeistellteilConfig = {
+  suppliedPartNumbers: [],
+  suppliedPositions: [],
+  excludedPositions: [],
+  notes: {},
+};
+
+export function App() {
+  const [bom, setBom] = useState<ParsedBom | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // View & Navigation
+  const [activeTab, setActiveTab] = useState<ActiveViewTab>('bom');
+  const [depthSlider, setDepthSlider] = useState<number>(1);
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [sortMode, setSortMode] = useState<SortMode>('numbering');
+  const [includeDoc, setIncludeDoc] = useState<boolean>(false);
+  const [quickSearch, setQuickSearch] = useState<string>('');
+  const [onlyBeistellteile, setOnlyBeistellteile] = useState<boolean>(false);
+  const [beistellAssignScope, setBeistellAssignScope] = useState<'part' | 'position'>('part');
+
+  // Filters & Beistellteile
+  const [savedFilters, setSavedFilters] = useState<SavedFilter[]>([]);
+  const [beistellConfig, setBeistellConfig] = useState<BeistellteilConfig>(EMPTY_BEISTELL);
+
+  // Modals
+  const [showFilterModal, setShowFilterModal] = useState(false);
+  const [showBeistellModal, setShowBeistellModal] = useState(false);
+  const [showPdfModal, setShowPdfModal] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const configInputRef = useRef<HTMLInputElement | null>(null);
+
+  const deferredQuickSearch = useDeferredValue(quickSearch);
+  const deferredExpandedIds = useDeferredValue(expandedIds);
+
+  // Initialize state when loading a BOM (and restore from localStorage if available)
+  const initializeBom = useCallback((parsed: ParsedBom, prefillDemoBeistell = false) => {
+    setBom(parsed);
+    setErrorMessage(null);
+    setActiveTab('bom');
+    setDepthSlider(1);
+    setExpandedIds(new Set());
+    setQuickSearch('');
+    setOnlyBeistellteile(false);
+
+    const restored = loadProjectState(parsed.fileName);
+    if (restored) {
+      setIncludeDoc(restored.includeDoc);
+      setSavedFilters(restored.savedFilters || []);
+      setBeistellConfig(restored.beistellConfig || EMPTY_BEISTELL);
+    } else {
+      setIncludeDoc(false);
+      setSavedFilters([]);
+      if (prefillDemoBeistell) {
+        // Pre-mark a few realistic supplied parts in the synthetic demo so users see the highlight right away
+        setBeistellConfig({
+          suppliedPartNumbers: ['75501', '78900', '79100', '79110'],
+          suppliedPositions: [],
+          excludedPositions: [],
+          notes: {
+            '78900': 'Beistellung ab Werk inkl. Prüfprotokoll',
+            '75501': 'Anlieferung gemeinsam mit Antriebspaket',
+          },
+        });
+      } else {
+        setBeistellConfig(EMPTY_BEISTELL);
+      }
+    }
+  }, []);
+
+  // Auto-persist project settings to localStorage
+  useEffect(() => {
+    if (!bom) return;
+    saveProjectState({
+      version: 1,
+      fileName: bom.fileName,
+      includeDoc,
+      savedFilters,
+      beistellConfig,
+      updatedAt: Date.now(),
+    });
+  }, [bom, includeDoc, savedFilters, beistellConfig]);
+
+  const handleFileSelected = useCallback(
+    async (file: File) => {
+      try {
+        const buffer = await file.arrayBuffer();
+        const parsed = parseBomArrayBuffer(buffer, file.name);
+        initializeBom(parsed, false);
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Die Datei konnte nicht gelesen werden. Bitte prüfen Sie das Excel-Format.';
+        setErrorMessage(msg);
+      }
+    },
+    [initializeBom]
+  );
+
+  const handleLoadDemo = useCallback(() => {
+    try {
+      const demo = createDemoBom();
+      initializeBom(demo, true);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Demo konnte nicht geladen werden.');
+    }
+  }, [initializeBom]);
+
+  const handleImportConfigJson = useCallback(async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as PersistedProjectState;
+      if (parsed && parsed.version === 1) {
+        setIncludeDoc(Boolean(parsed.includeDoc));
+        setSavedFilters(Array.isArray(parsed.savedFilters) ? parsed.savedFilters : []);
+        setBeistellConfig(parsed.beistellConfig || EMPTY_BEISTELL);
+      }
+    } catch {
+      alert('Die Konfigurationsdatei (JSON) konnte nicht geladen werden.');
+    }
+  }, []);
+
+  // Occurrence counts per Bauteilnummer (respecting DOC toggle)
+  const partOccurrenceCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    if (!bom) return counts;
+    for (const item of bom.items) {
+      if (!includeDoc && item.isDoc) continue;
+      if (item.bauteilnummer) {
+        counts[item.bauteilnummer] = (counts[item.bauteilnummer] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [bom, includeDoc]);
+
+  // Visibility evaluation (DOC + Saved Filters + Quick Search + Only Beistellteile)
+  const visibility = useMemo(() => {
+    if (!bom) {
+      return {
+        visibleIds: new Set<string>(),
+        contextOnlyIds: new Set<string>(),
+        directMatchCount: 0,
+        effectiveMaxDepth: 1,
+      };
+    }
+    return evaluateFilterVisibility(
+      bom,
+      includeDoc,
+      savedFilters,
+      deferredQuickSearch,
+      onlyBeistellteile,
+      beistellConfig
+    );
+  }, [bom, includeDoc, savedFilters, deferredQuickSearch, onlyBeistellteile, beistellConfig]);
+
+  // Clamp depth slider if effectiveMaxDepth shrinks (e.g. when DOC numbers are hidden)
+  const maxSliderDepth = Math.max(1, visibility.effectiveMaxDepth);
+  const clampedDepthSlider = Math.min(depthSlider, maxSliderDepth);
+
+  const handleDepthSliderChange = useCallback(
+    (newDepth: number) => {
+      setDepthSlider(newDepth);
+      if (!bom) return;
+      setExpandedIds(getExpandedIdsForDepth(bom, newDepth));
+    },
+    [bom]
+  );
+
+  const handleToggleExpand = useCallback((id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  // Auto-expand matched branches during quick search / include-only filter / only-Beistellteile
+  const autoExpandForSearch =
+    deferredQuickSearch.trim().length > 0 ||
+    onlyBeistellteile ||
+    savedFilters.some((f) => f.enabled && f.mode === 'include_only_checked');
+
+  const flattenedRows = useMemo(() => {
+    if (!bom) return [];
+    return buildFlattenedTree(
+      bom,
+      visibility.visibleIds,
+      visibility.contextOnlyIds,
+      deferredExpandedIds,
+      sortMode,
+      beistellConfig,
+      autoExpandForSearch
+    );
+  }, [
+    bom,
+    visibility.visibleIds,
+    visibility.contextOnlyIds,
+    deferredExpandedIds,
+    sortMode,
+    beistellConfig,
+    autoExpandForSearch,
+  ]);
+
+  // Beistellteile derived views
+  const aggregatedBeistellteile = useMemo(() => {
+    if (!bom) return [];
+    return buildAggregatedBeistellteile(bom, beistellConfig, includeDoc, sortMode);
+  }, [bom, beistellConfig, includeDoc, sortMode]);
+
+  const byAssemblyBeistellteile = useMemo(() => {
+    if (!bom) return [];
+    return buildBeistellteileByAssembly(bom, beistellConfig, includeDoc, sortMode);
+  }, [bom, beistellConfig, includeDoc, sortMode]);
+
+  const totalBeistellPieces = useMemo(
+    () => aggregatedBeistellteile.reduce((acc, a) => acc + a.totalAnzahl, 0),
+    [aggregatedBeistellteile]
+  );
+
+  // --- Beistellteil mutation helpers ---
+  const setPartBeistellteil = useCallback(
+    (bauteilnummer: string, enabled: boolean) => {
+      if (!bauteilnummer) return;
+      setBeistellConfig((prev) => {
+        const suppliedPN = new Set(prev.suppliedPartNumbers);
+        const suppliedPos = new Set(prev.suppliedPositions);
+        const excludedPos = new Set(prev.excludedPositions);
+
+        if (enabled) {
+          suppliedPN.add(bauteilnummer);
+          // Clear any individual position exclusions for this part number
+          if (bom) {
+            for (const item of bom.items) {
+              if (item.bauteilnummer === bauteilnummer) {
+                excludedPos.delete(item.id);
+              }
+            }
+          }
+        } else {
+          suppliedPN.delete(bauteilnummer);
+          if (bom) {
+            for (const item of bom.items) {
+              if (item.bauteilnummer === bauteilnummer) {
+                suppliedPos.delete(item.id);
+                excludedPos.delete(item.id);
+              }
+            }
+          }
+        }
+
+        return {
+          ...prev,
+          suppliedPartNumbers: Array.from(suppliedPN),
+          suppliedPositions: Array.from(suppliedPos),
+          excludedPositions: Array.from(excludedPos),
+        };
+      });
+    },
+    [bom]
+  );
+
+  const setPositionBeistellteil = useCallback((item: BomItem, enabled: boolean) => {
+    setBeistellConfig((prev) => {
+      const suppliedPos = new Set(prev.suppliedPositions);
+      const excludedPos = new Set(prev.excludedPositions);
+      const isGlobalPart =
+        item.bauteilnummer.length > 0 && prev.suppliedPartNumbers.includes(item.bauteilnummer);
+
+      if (enabled) {
+        excludedPos.delete(item.id);
+        if (!isGlobalPart) suppliedPos.add(item.id);
+      } else {
+        suppliedPos.delete(item.id);
+        if (isGlobalPart) excludedPos.add(item.id);
+      }
+
+      return {
+        ...prev,
+        suppliedPositions: Array.from(suppliedPos),
+        excludedPositions: Array.from(excludedPos),
+      };
+    });
+  }, []);
+
+  const handleToggleBeistellFromTable = useCallback(
+    (item: BomItem) => {
+      const currentlySelected = isItemBeistellteil(item, beistellConfig);
+      if (beistellAssignScope === 'part' && item.bauteilnummer) {
+        setPartBeistellteil(item.bauteilnummer, !currentlySelected);
+      } else {
+        setPositionBeistellteil(item, !currentlySelected);
+      }
+    },
+    [beistellConfig, beistellAssignScope, setPartBeistellteil, setPositionBeistellteil]
+  );
+
+  const handleBatchSetParts = useCallback(
+    (bauteilnummern: string[], enabled: boolean) => {
+      setBeistellConfig((prev) => {
+        const suppliedPN = new Set(prev.suppliedPartNumbers);
+        const suppliedPos = new Set(prev.suppliedPositions);
+        const excludedPos = new Set(prev.excludedPositions);
+        const targetSet = new Set(bauteilnummern);
+
+        for (const bn of targetSet) {
+          if (enabled) suppliedPN.add(bn);
+          else suppliedPN.delete(bn);
+        }
+
+        if (bom) {
+          for (const item of bom.items) {
+            if (targetSet.has(item.bauteilnummer)) {
+              excludedPos.delete(item.id);
+              if (!enabled) suppliedPos.delete(item.id);
+            }
+          }
+        }
+
+        return {
+          ...prev,
+          suppliedPartNumbers: Array.from(suppliedPN),
+          suppliedPositions: Array.from(suppliedPos),
+          excludedPositions: Array.from(excludedPos),
+        };
+      });
+    },
+    [bom]
+  );
+
+  const handleBatchSetPositions = useCallback((items: BomItem[], enabled: boolean) => {
+    setBeistellConfig((prev) => {
+      const suppliedPos = new Set(prev.suppliedPositions);
+      const excludedPos = new Set(prev.excludedPositions);
+
+      for (const item of items) {
+        const isGlobal =
+          item.bauteilnummer.length > 0 && prev.suppliedPartNumbers.includes(item.bauteilnummer);
+        if (enabled) {
+          excludedPos.delete(item.id);
+          if (!isGlobal) suppliedPos.add(item.id);
+        } else {
+          suppliedPos.delete(item.id);
+          if (isGlobal) excludedPos.add(item.id);
+        }
+      }
+
+      return {
+        ...prev,
+        suppliedPositions: Array.from(suppliedPos),
+        excludedPositions: Array.from(excludedPos),
+      };
+    });
+  }, []);
+
+  const handleRemoveAggregated = useCallback(
+    (agg: AggregatedBeistellteil) => {
+      if (agg.bauteilnummer) {
+        setPartBeistellteil(agg.bauteilnummer, false);
+      } else {
+        handleBatchSetPositions(
+          agg.usages.map((u) => u.item),
+          false
+        );
+      }
+    },
+    [setPartBeistellteil, handleBatchSetPositions]
+  );
+
+  const handleUpdateNote = useCallback((key: string, note: string) => {
+    setBeistellConfig((prev) => ({
+      ...prev,
+      notes: {
+        ...prev.notes,
+        [key]: note,
+      },
+    }));
+  }, []);
+
+  // --- Filter mutation helpers ---
+  const handleSaveFilter = useCallback((filter: SavedFilter) => {
+    setSavedFilters((prev) => {
+      const exists = prev.some((f) => f.id === filter.id);
+      if (exists) {
+        return prev.map((f) => (f.id === filter.id ? filter : f));
+      }
+      return [filter, ...prev];
+    });
+  }, []);
+
+  const handleToggleFilter = useCallback((id: string) => {
+    setSavedFilters((prev) => prev.map((f) => (f.id === id ? { ...f, enabled: !f.enabled } : f)));
+  }, []);
+
+  const handleDeleteFilter = useCallback((id: string) => {
+    setSavedFilters((prev) => prev.filter((f) => f.id !== id));
+  }, []);
+
+  const handleToggleAllFilters = useCallback((enabled: boolean) => {
+    setSavedFilters((prev) => prev.map((f) => ({ ...f, enabled })));
+  }, []);
+
+  // --- PDF export ---
+  const handleExportPdf = useCallback(
+    (options: PdfExportOptions) => {
+      if (!bom) return;
+      generateSupplierPdf(options, {
+        bom,
+        beistellConfig,
+        includeDoc,
+        savedFilters,
+        quickSearch,
+        onlyBeistellteile,
+        sortMode,
+        currentDepthSlider: clampedDepthSlider,
+        expandedIds,
+      });
+    },
+    [
+      bom,
+      beistellConfig,
+      includeDoc,
+      savedFilters,
+      quickSearch,
+      onlyBeistellteile,
+      sortMode,
+      clampedDepthSlider,
+      expandedIds,
+    ]
+  );
+
+  const activeFilters = useMemo(() => savedFilters.filter((f) => f.enabled), [savedFilters]);
+
+  return (
+    <div className="app-shell">
+      <header className="app-header">
+        <div className="brand-group">
+          <div className="brand-icon">
+            <Layers size={20} />
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <h1 className="brand-title">Inventor Stücklisten-Manager</h1>
+            <p className="brand-subtitle">
+              {bom
+                ? `${bom.fileName} · Blatt „${bom.sheetName}“ · ${bom.stats.totalRows} Positionen`
+                : 'Hierarchische Stücklisten-Auswertung, Filter & Beistellteile-PDF'}
+            </p>
+          </div>
+        </div>
+
+        {bom && (
+          <div className="header-actions">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                if (e.target.files?.[0]) handleFileSelected(e.target.files[0]);
+                e.target.value = '';
+              }}
+            />
+            <input
+              ref={configInputRef}
+              type="file"
+              accept=".json"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                if (e.target.files?.[0]) handleImportConfigJson(e.target.files[0]);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              className="btn btn-dark-ghost btn-sm"
+              title="Aktuelle Filter & Beistellteile als JSON-Datei sichern"
+              onClick={() =>
+                exportProjectConfigJson({
+                  version: 1,
+                  fileName: bom.fileName,
+                  includeDoc,
+                  savedFilters,
+                  beistellConfig,
+                  updatedAt: Date.now(),
+                })
+              }
+            >
+              <Download size={14} />
+              Setup sichern
+            </button>
+            <button
+              type="button"
+              className="btn btn-dark-ghost btn-sm"
+              title="Gespeicherte Filter & Beistellteile (JSON) laden"
+              onClick={() => configInputRef.current?.click()}
+            >
+              <FolderUp size={14} />
+              Setup laden
+            </button>
+            <button
+              type="button"
+              className="btn btn-dark-ghost btn-sm"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload size={14} />
+              Neue Stückliste
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setShowPdfModal(true)}
+            >
+              <FileDown size={15} />
+              PDF Export (Lieferant)
+            </button>
+          </div>
+        )}
+      </header>
+
+      {!bom ? (
+        <UploadScreen
+          onFileSelected={handleFileSelected}
+          onLoadDemo={handleLoadDemo}
+          errorMessage={errorMessage}
+        />
+      ) : (
+        <main className="workspace">
+          {/* View Tabs + Stats */}
+          <div className="tabs-bar">
+            <div className="view-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'bom'}
+                className={`view-tab ${activeTab === 'bom' ? 'active' : ''}`}
+                onClick={() => setActiveTab('bom')}
+              >
+                <ListTree size={15} />
+                Gesamtstückliste
+                <span className="badge-count subtle">{visibility.directMatchCount}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'beistell_aggregated'}
+                className={`view-tab amber-tab ${activeTab === 'beistell_aggregated' ? 'active' : ''}`}
+                onClick={() => setActiveTab('beistell_aggregated')}
+              >
+                <TableProperties size={15} />
+                Beistellteile – Gesamtübersicht
+                <span className="badge-count amber">{aggregatedBeistellteile.length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'beistell_by_assembly'}
+                className={`view-tab amber-tab ${activeTab === 'beistell_by_assembly' ? 'active' : ''}`}
+                onClick={() => setActiveTab('beistell_by_assembly')}
+              >
+                <FolderKanban size={15} />
+                Beistellteile – Nach Baugruppen
+                <span className="badge-count amber">{byAssemblyBeistellteile.length}</span>
+              </button>
+            </div>
+
+            <div className="stats-strip">
+              <span className="stat-pill">
+                Artikel-Pos.: <strong>{bom.stats.artikelRows}</strong>
+              </span>
+              <span className="stat-pill">
+                DOC-Pos.: <strong>{bom.stats.docRows}</strong>
+              </span>
+              <span className="stat-pill amber">
+                Beistellteile: <strong>{aggregatedBeistellteile.length}</strong> Artikel ·{' '}
+                <strong>{formatQty(totalBeistellPieces)}</strong> Stk
+              </span>
+            </div>
+          </div>
+
+          {/* Control Toolbar */}
+          <div className="toolbar-card">
+            <div className="toolbar-row">
+              {activeTab === 'bom' && (
+                <>
+                  <div className="depth-slider-box">
+                    <label htmlFor="depth-slider">Aufklapp-Tiefe:</label>
+                    <input
+                      id="depth-slider"
+                      type="range"
+                      min={1}
+                      max={maxSliderDepth}
+                      step={1}
+                      value={clampedDepthSlider}
+                      onChange={(e) => handleDepthSliderChange(Number(e.target.value))}
+                      disabled={autoExpandForSearch}
+                      title="Schieben Sie den Regler von Ebene 1 bis zur maximalen Tiefe"
+                    />
+                    <span className="depth-value-pill">
+                      {autoExpandForSearch
+                        ? 'Auto'
+                        : `${clampedDepthSlider} / ${maxSliderDepth}`}
+                    </span>
+                  </div>
+                  <div className="toolbar-divider" />
+                </>
+              )}
+
+              <div className="control-group">
+                <ArrowUpDown size={14} color="#64748b" />
+                <label htmlFor="sort-select">Sortierung:</label>
+                <select
+                  id="sort-select"
+                  className="select-input"
+                  value={sortMode}
+                  onChange={(e) => setSortMode(e.target.value as SortMode)}
+                >
+                  <option value="numbering">Nummerierung (1, 1.1, 1.2…)</option>
+                  <option value="alpha_asc">Alphabetisch (A–Z)</option>
+                  <option value="alpha_desc">Alphabetisch (Z–A)</option>
+                  <option value="partnumber_asc">Bauteilnummer (aufsteigend)</option>
+                </select>
+              </div>
+
+              <label
+                className={`checkbox-pill ${includeDoc ? 'checked' : ''}`}
+                title="Standardmäßig ausgeblendet: Nur Positionen mit Artikelnummern sind normalerweise relevant."
+              >
+                <input
+                  type="checkbox"
+                  checked={includeDoc}
+                  onChange={(e) => setIncludeDoc(e.target.checked)}
+                />
+                <span>DOC-Nummern einbeziehen ({bom.stats.docRows})</span>
+              </label>
+
+              <div style={{ flex: 1 }} />
+
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setShowFilterModal(true)}
+              >
+                <Filter size={15} color="#1d4ed8" />
+                Filter
+                {activeFilters.length > 0 && (
+                  <span className="badge-count">{activeFilters.length}</span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-amber"
+                onClick={() => setShowBeistellModal(true)}
+              >
+                <PackageCheck size={15} />
+                Beistellteile definieren
+                {aggregatedBeistellteile.length > 0 && (
+                  <span
+                    className="badge-count"
+                    style={{ background: 'rgba(255,255,255,0.26)', color: '#fff' }}
+                  >
+                    {aggregatedBeistellteile.length}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {activeTab === 'bom' && (
+              <div className="toolbar-row">
+                <div className="search-box">
+                  <Search size={15} />
+                  <input
+                    type="text"
+                    className="text-input"
+                    placeholder="Schnellsuche (Objekt, Bauteilnr., Bezeichnung)..."
+                    value={quickSearch}
+                    onChange={(e) => setQuickSearch(e.target.value)}
+                  />
+                  {quickSearch && (
+                    <button
+                      type="button"
+                      className="search-clear-btn"
+                      onClick={() => setQuickSearch('')}
+                      aria-label="Suche leeren"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+
+                <label
+                  className={`checkbox-pill ${onlyBeistellteile ? 'checked-amber' : ''}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={onlyBeistellteile}
+                    onChange={(e) => setOnlyBeistellteile(e.target.checked)}
+                  />
+                  <span>Nur Beistellteile & Baugruppenpfad</span>
+                </label>
+
+                <div style={{ flex: 1 }} />
+
+                <div className="control-group">
+                  <label htmlFor="assign-scope" style={{ fontWeight: 500, color: 'var(--ink-muted)' }}>
+                    Beistell-Klick:
+                  </label>
+                  <select
+                    id="assign-scope"
+                    className="select-input"
+                    style={{ fontSize: 12, padding: '5px 8px' }}
+                    value={beistellAssignScope}
+                    onChange={(e) =>
+                      setBeistellAssignScope(e.target.value as 'part' | 'position')
+                    }
+                  >
+                    <option value="part">Artikelweit (alle Vorkommen)</option>
+                    <option value="position">Nur einzelne Position</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {activeFilters.length > 0 && (
+              <div className="active-filters-strip">
+                <span style={{ fontWeight: 600, color: 'var(--ink-secondary)' }}>
+                  Aktive Filter:
+                </span>
+                {activeFilters.map((f) => (
+                  <span key={f.id} className="filter-chip">
+                    <span>{f.name}</span>
+                    <button
+                      type="button"
+                      title="Filter deaktivieren"
+                      onClick={() => handleToggleFilter(f.id)}
+                    >
+                      <X size={13} />
+                    </button>
+                  </span>
+                ))}
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => handleToggleAllFilters(false)}
+                >
+                  Alle deaktivieren
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Active View Content */}
+          {activeTab === 'bom' && (
+            <BomTreeTable
+              rows={flattenedRows}
+              partOccurrenceCounts={partOccurrenceCounts}
+              beistellAssignScope={beistellAssignScope}
+              onToggleExpand={handleToggleExpand}
+              onToggleBeistellteil={handleToggleBeistellFromTable}
+              extraHeaders={bom.extraHeaders}
+            />
+          )}
+
+          {activeTab === 'beistell_aggregated' && (
+            <BeistellAggregatedView
+              items={aggregatedBeistellteile}
+              affectedAssembliesCount={byAssemblyBeistellteile.length}
+              onUpdateNote={handleUpdateNote}
+              onRemoveAggregated={handleRemoveAggregated}
+              onOpenBeistellModal={() => setShowBeistellModal(true)}
+            />
+          )}
+
+          {activeTab === 'beistell_by_assembly' && (
+            <BeistellByAssemblyView
+              groups={byAssemblyBeistellteile}
+              onRemovePosition={(item) => setPositionBeistellteil(item, false)}
+              onOpenBeistellModal={() => setShowBeistellModal(true)}
+            />
+          )}
+        </main>
+      )}
+
+      {/* Modals */}
+      {bom && showFilterModal && (
+        <FilterModal
+          bom={bom}
+          includeDoc={includeDoc}
+          savedFilters={savedFilters}
+          onSaveFilter={handleSaveFilter}
+          onToggleFilter={handleToggleFilter}
+          onDeleteFilter={handleDeleteFilter}
+          onToggleAllFilters={handleToggleAllFilters}
+          onClose={() => setShowFilterModal(false)}
+        />
+      )}
+
+      {bom && showBeistellModal && (
+        <BeistellModal
+          bom={bom}
+          includeDoc={includeDoc}
+          beistellConfig={beistellConfig}
+          onSetPartBeistellteil={setPartBeistellteil}
+          onSetPositionBeistellteil={setPositionBeistellteil}
+          onBatchSetParts={handleBatchSetParts}
+          onBatchSetPositions={handleBatchSetPositions}
+          onUpdateNote={handleUpdateNote}
+          onClearAll={() => setBeistellConfig(EMPTY_BEISTELL)}
+          onClose={() => setShowBeistellModal(false)}
+        />
+      )}
+
+      {bom && showPdfModal && (
+        <PdfExportModal
+          defaultProjectTitle={bom.fileName}
+          aggregatedCount={aggregatedBeistellteile.length}
+          assemblyGroupsCount={byAssemblyBeistellteile.length}
+          currentDepthSlider={clampedDepthSlider}
+          activeFiltersCount={activeFilters.length}
+          includeDoc={includeDoc}
+          onExport={handleExportPdf}
+          onClose={() => setShowPdfModal(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+export default App;
