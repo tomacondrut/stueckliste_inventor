@@ -125,7 +125,7 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
               onClick={onExportFastenersPdf}
             >
               <FileDown size={14} />
-              Schraubenliste als PDF
+              Schraubenliste exportieren (PDF / Excel)
             </button>
           </div>
         </div>

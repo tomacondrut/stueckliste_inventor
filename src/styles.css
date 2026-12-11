@@ -191,6 +191,17 @@ textarea {
   border-color: #b45309;
 }
 
+.btn-excel {
+  background: #15803d;
+  border-color: #15803d;
+  color: #ffffff;
+}
+
+.btn-excel:hover:not(:disabled) {
+  background: #166534;
+  border-color: #166534;
+}
+
 .btn-dark-ghost {
   background: rgba(255, 255, 255, 0.08);
   border-color: rgba(255, 255, 255, 0.16);

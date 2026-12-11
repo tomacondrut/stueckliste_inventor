@@ -50,6 +50,7 @@ import {
 } from './utils/bomParser';
 import { createDemoBom } from './utils/demoData';
 import { generateSupplierPdf } from './utils/pdfExporter';
+import { generateSupplierExcel } from './utils/excelExporter';
 import {
   exportProjectConfigJson,
   loadProjectState,
@@ -729,24 +730,10 @@ export function App() {
     setSavedFilters((prev) => prev.map((f) => ({ ...f, enabled })));
   }, []);
 
-  // --- PDF export ---
-  const handleExportPdf = useCallback(
-    (options: PdfExportOptions) => {
-      if (!bom) return;
-      generateSupplierPdf(options, {
-        bom,
-        beistellConfig,
-        fastenerConfig,
-        includeDoc,
-        savedFilters,
-        quickSearch,
-        onlyBeistellteile,
-        sortMode,
-        currentDepthSlider: clampedDepthSlider,
-        expandedIds,
-      });
-    },
-    [
+  // --- PDF & Excel export ---
+  const buildExportContext = useCallback(() => {
+    if (!bom) return null;
+    return {
       bom,
       beistellConfig,
       fastenerConfig,
@@ -755,9 +742,38 @@ export function App() {
       quickSearch,
       onlyBeistellteile,
       sortMode,
-      clampedDepthSlider,
+      currentDepthSlider: clampedDepthSlider,
       expandedIds,
-    ]
+    };
+  }, [
+    bom,
+    beistellConfig,
+    fastenerConfig,
+    includeDoc,
+    savedFilters,
+    quickSearch,
+    onlyBeistellteile,
+    sortMode,
+    clampedDepthSlider,
+    expandedIds,
+  ]);
+
+  const handleExportPdf = useCallback(
+    (options: PdfExportOptions) => {
+      const ctx = buildExportContext();
+      if (!ctx) return;
+      generateSupplierPdf(options, ctx);
+    },
+    [buildExportContext]
+  );
+
+  const handleExportExcel = useCallback(
+    (options: PdfExportOptions) => {
+      const ctx = buildExportContext();
+      if (!ctx) return;
+      generateSupplierExcel(options, ctx);
+    },
+    [buildExportContext]
   );
 
   const activeFilters = useMemo(() => savedFilters.filter((f) => f.enabled), [savedFilters]);
@@ -841,10 +857,10 @@ export function App() {
               type="button"
               className="btn btn-dark-ghost btn-sm"
               onClick={() => setPdfModalPreset('lieferabstimmung')}
-              title="Einzelteile ohne Baugruppen getrennt nach Lieferanten exportieren"
+              title="Einzelteile ohne Baugruppen getrennt nach Lieferanten als PDF oder Excel exportieren"
             >
               <FileDown size={14} />
-              Lieferabstimmung PDF
+              Lieferabstimmung
             </button>
             <button
               type="button"
@@ -854,7 +870,7 @@ export function App() {
               }
             >
               <FileDown size={15} />
-              PDF Export
+              Export (PDF / Excel)
             </button>
           </div>
         )}
@@ -1302,7 +1318,8 @@ export function App() {
           currentDepthSlider={clampedDepthSlider}
           activeFiltersCount={activeFilters.length}
           includeDoc={includeDoc}
-          onExport={handleExportPdf}
+          onExportPdf={handleExportPdf}
+          onExportExcel={handleExportExcel}
           onClose={() => setPdfModalPreset(null)}
         />
       )}

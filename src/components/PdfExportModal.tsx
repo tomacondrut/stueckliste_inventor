@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FileDown, X, CheckCircle2, Users, Tags } from 'lucide-react';
+import { FileDown, FileSpreadsheet, X, Users, Tags } from 'lucide-react';
 import type { Buyer, Category, FastenerScopeMode, PdfExportOptions, SortMode } from '../types/bom';
 import { UNASSIGNED_BUYER_ID, UNASSIGNED_CATEGORY_ID } from '../utils/bomParser';
 
@@ -22,7 +22,8 @@ interface PdfExportModalProps {
   currentDepthSlider: number;
   activeFiltersCount: number;
   includeDoc: boolean;
-  onExport: (options: PdfExportOptions) => void;
+  onExportPdf: (options: PdfExportOptions) => void;
+  onExportExcel: (options: PdfExportOptions) => void;
   onClose: () => void;
 }
 
@@ -43,9 +44,11 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   currentDepthSlider,
   activeFiltersCount,
   includeDoc,
-  onExport,
+  onExportPdf,
+  onExportExcel,
   onClose,
 }) => {
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
   const todayStr = new Date().toLocaleDateString('de-DE');
 
   const scopeText =
@@ -157,11 +160,11 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
           <div>
             <h3>
               <FileDown size={18} color="#1d4ed8" />
-              PDF Export konfigurieren
+              Export konfigurieren (PDF & Excel)
             </h3>
             <p>
-              Wählen Sie eine Vorlage (z. B. Lieferabstimmung oder Lieferanten-Übersicht) oder
-              stellen Sie die gewünschten Kapitel frei zusammen.
+              Wählen Sie eine Vorlage (z. B. Bandhersteller oder Lieferabstimmung) und exportieren
+              Sie das Ergebnis wahlweise als bearbeitbare Excel-Datei (.xlsx) oder als PDF.
             </p>
           </div>
           <button type="button" className="modal-close-btn" onClick={onClose} aria-label="Schließen">
@@ -730,22 +733,43 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
           </div>
         </div>
 
-        <div className="modal-footer">
-          <button type="button" className="btn" onClick={onClose}>
-            Abbrechen
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!canExport}
-            onClick={() => {
-              onExport(options);
-              onClose();
-            }}
-          >
-            <CheckCircle2 size={15} />
-            PDF jetzt erzeugen & herunterladen
-          </button>
+        <div className="modal-footer" style={{ flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button type="button" className="btn" onClick={onClose}>
+              Schließen
+            </button>
+            {exportStatus && (
+              <span style={{ fontSize: 12, fontWeight: 600, color: '#166534' }}>
+                ✓ {exportStatus}
+              </span>
+            )}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-excel"
+              disabled={!canExport}
+              onClick={() => {
+                onExportExcel(options);
+                setExportStatus('Excel (.xlsx) heruntergeladen');
+              }}
+            >
+              <FileSpreadsheet size={15} />
+              Excel (.xlsx) exportieren
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!canExport}
+              onClick={() => {
+                onExportPdf(options);
+                setExportStatus('PDF heruntergeladen');
+              }}
+            >
+              <FileDown size={15} />
+              PDF exportieren
+            </button>
+          </div>
         </div>
       </div>
     </div>
