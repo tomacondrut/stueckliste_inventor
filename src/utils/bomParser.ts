@@ -651,7 +651,12 @@ export function evaluateFilterVisibility(
   };
 }
 
-export function sortItemIds(ids: string[], byId: Record<string, BomItem>, sortMode: SortMode): string[] {
+export function sortItemIds(
+  ids: string[],
+  byId: Record<string, BomItem>,
+  sortMode: SortMode,
+  beistellConfig?: BeistellteilConfig
+): string[] {
   const arr = [...ids];
   arr.sort((idA, idB) => {
     const a = byId[idA];
@@ -659,6 +664,35 @@ export function sortItemIds(ids: string[], byId: Record<string, BomItem>, sortMo
     if (!a || !b) return 0;
 
     if (sortMode === 'numbering') {
+      return comparePathSegments(a.pathSegments, b.pathSegments);
+    }
+    if (sortMode === 'category_asc' && beistellConfig) {
+      const catA = getCategoryById(beistellConfig, getItemCategoryId(a, beistellConfig));
+      const catB = getCategoryById(beistellConfig, getItemCategoryId(b, beistellConfig));
+      if (catA && !catB) return -1;
+      if (!catA && catB) return 1;
+      if (catA && catB) {
+        const cmpCat = catA.name.localeCompare(catB.name, 'de', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+        if (cmpCat !== 0) return cmpCat;
+      }
+      const cmpBez = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      if (cmpBez !== 0) return cmpBez;
+      return comparePathSegments(a.pathSegments, b.pathSegments);
+    }
+    if (sortMode === 'qty_desc' || sortMode === 'qty_asc') {
+      const dir = sortMode === 'qty_desc' ? -1 : 1;
+      if (a.totalAnzahl !== b.totalAnzahl) return (a.totalAnzahl - b.totalAnzahl) * dir;
+      const cmpBez = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      if (cmpBez !== 0) return cmpBez;
       return comparePathSegments(a.pathSegments, b.pathSegments);
     }
     if (sortMode === 'alpha_asc' || sortMode === 'alpha_desc') {
@@ -739,7 +773,7 @@ export function buildFlattenedTree(
 
   const walk = (ids: string[], coveringAncestor: BomItem | null) => {
     const filtered = ids.filter((id) => visibleIds.has(id));
-    const sorted = sortItemIds(filtered, bom.byId, sortMode);
+    const sorted = sortItemIds(filtered, bom.byId, sortMode, beistellConfig);
 
     for (const id of sorted) {
       const item = bom.byId[id];
@@ -884,27 +918,62 @@ export function buildAggregatedBeistellteile(
   }
 
   const list = Array.from(map.values());
+  // Sort usages inside each aggregated part by Objekt path first
+  for (const agg of list) {
+    agg.usages.sort((u1, u2) =>
+      comparePathSegments(u1.item.pathSegments, u2.item.pathSegments)
+    );
+  }
+
   list.sort((a, b) => {
-    if (sortMode === 'alpha_asc' || sortMode === 'alpha_desc') {
-      const dir = sortMode === 'alpha_asc' ? 1 : -1;
-      const cmp = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
+    if (sortMode === 'category_asc') {
+      const catA = getCategoryById(beistellConfig, a.categoryId);
+      const catB = getCategoryById(beistellConfig, b.categoryId);
+      if (catA && !catB) return -1;
+      if (!catA && catB) return 1;
+      if (catA && catB) {
+        const cmpCat = catA.name.localeCompare(catB.name, 'de', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+        if (cmpCat !== 0) return cmpCat;
+      }
+      const cmpBez = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
         numeric: true,
         sensitivity: 'base',
       });
-      if (cmp !== 0) return cmp * dir;
+      if (cmpBez !== 0) return cmpBez;
+    } else if (sortMode === 'qty_desc' || sortMode === 'qty_asc') {
+      const dir = sortMode === 'qty_desc' ? -1 : 1;
+      if (a.totalAnzahl !== b.totalAnzahl) return (a.totalAnzahl - b.totalAnzahl) * dir;
+      const cmpBez = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      if (cmpBez !== 0) return cmpBez;
+    } else if (sortMode === 'alpha_asc' || sortMode === 'alpha_desc') {
+      const dir = sortMode === 'alpha_asc' ? 1 : -1;
+      const cmp1 = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      if (cmp1 !== 0) return cmp1 * dir;
+      const cmp2 = a.bezeichnung2.localeCompare(b.bezeichnung2, 'de', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      if (cmp2 !== 0) return cmp2 * dir;
+    } else if (sortMode === 'numbering') {
+      const segA = a.usages[0]?.item.pathSegments ?? [];
+      const segB = b.usages[0]?.item.pathSegments ?? [];
+      const cmpSeg = comparePathSegments(segA, segB);
+      if (cmpSeg !== 0) return cmpSeg;
     }
     return a.bauteilnummer.localeCompare(b.bauteilnummer, 'de', {
       numeric: true,
       sensitivity: 'base',
     });
   });
-
-  // Sort usages inside each aggregated part by Objekt path
-  for (const agg of list) {
-    agg.usages.sort((u1, u2) =>
-      comparePathSegments(u1.item.pathSegments, u2.item.pathSegments)
-    );
-  }
 
   return list;
 }
@@ -1066,15 +1135,44 @@ export function buildBeistellteileByAssembly(
 
     const uniq = new Set(g.entries.map((e) => getPartGroupKey(e.item)));
     g.entries.sort((a, b) => {
-      if (sortMode === 'alpha_asc' || sortMode === 'alpha_desc') {
-        const dir = sortMode === 'alpha_asc' ? 1 : -1;
-        const cmp = a.item.bezeichnung1.localeCompare(b.item.bezeichnung1, 'de', {
+      if (sortMode === 'category_asc') {
+        const catA = getCategoryById(beistellConfig, a.categoryId);
+        const catB = getCategoryById(beistellConfig, b.categoryId);
+        if (catA && !catB) return -1;
+        if (!catA && catB) return 1;
+        if (catA && catB) {
+          const cmpCat = catA.name.localeCompare(catB.name, 'de', {
+            numeric: true,
+            sensitivity: 'base',
+          });
+          if (cmpCat !== 0) return cmpCat;
+        }
+        const cmpBez = a.item.bezeichnung1.localeCompare(b.item.bezeichnung1, 'de', {
           numeric: true,
           sensitivity: 'base',
         });
-        if (cmp !== 0) return cmp * dir;
-      }
-      if (sortMode === 'partnumber_asc') {
+        if (cmpBez !== 0) return cmpBez;
+      } else if (sortMode === 'qty_desc' || sortMode === 'qty_asc') {
+        const dir = sortMode === 'qty_desc' ? -1 : 1;
+        if (a.totalAnzahl !== b.totalAnzahl) return (a.totalAnzahl - b.totalAnzahl) * dir;
+        const cmpBez = a.item.bezeichnung1.localeCompare(b.item.bezeichnung1, 'de', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+        if (cmpBez !== 0) return cmpBez;
+      } else if (sortMode === 'alpha_asc' || sortMode === 'alpha_desc') {
+        const dir = sortMode === 'alpha_asc' ? 1 : -1;
+        const cmp1 = a.item.bezeichnung1.localeCompare(b.item.bezeichnung1, 'de', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+        if (cmp1 !== 0) return cmp1 * dir;
+        const cmp2 = a.item.bezeichnung2.localeCompare(b.item.bezeichnung2, 'de', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+        if (cmp2 !== 0) return cmp2 * dir;
+      } else if (sortMode === 'partnumber_asc') {
         const cmp = a.item.bauteilnummer.localeCompare(b.item.bauteilnummer, 'de', {
           numeric: true,
           sensitivity: 'base',
@@ -1202,24 +1300,45 @@ export function buildLieferabstimmungGroups(
     const partMap = supplierMap.get(supplierKey)!;
     const items = Array.from(partMap.values());
 
-    // Sort by category first, then by chosen sortMode
+    // Sort items within this supplier according to sortMode
     items.sort((a, b) => {
-      const catOrdA = a.categoryId ? (categoryOrderMap.get(a.categoryId) ?? 999) : 1000;
-      const catOrdB = b.categoryId ? (categoryOrderMap.get(b.categoryId) ?? 999) : 1000;
-      if (catOrdA !== catOrdB) return catOrdA - catOrdB;
-
-      if (sortMode === 'partnumber_asc') {
-        return a.bauteilnummer.localeCompare(b.bauteilnummer, 'de', {
+      if (sortMode === 'qty_desc' || sortMode === 'qty_asc') {
+        const dir = sortMode === 'qty_desc' ? -1 : 1;
+        if (a.totalAnzahl !== b.totalAnzahl) return (a.totalAnzahl - b.totalAnzahl) * dir;
+        const cmp = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
           numeric: true,
           sensitivity: 'base',
         });
+        if (cmp !== 0) return cmp;
+      } else if (sortMode === 'alpha_asc' || sortMode === 'alpha_desc') {
+        const dir = sortMode === 'alpha_asc' ? 1 : -1;
+        const cmp1 = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+        if (cmp1 !== 0) return cmp1 * dir;
+        const cmp2 = a.bezeichnung2.localeCompare(b.bezeichnung2, 'de', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+        if (cmp2 !== 0) return cmp2 * dir;
+      } else if (sortMode === 'partnumber_asc') {
+        const cmp = a.bauteilnummer.localeCompare(b.bauteilnummer, 'de', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+        if (cmp !== 0) return cmp;
+      } else {
+        // 'category_asc' or 'numbering': group cleanly by category, then alphabetically
+        const catOrdA = a.categoryId ? (categoryOrderMap.get(a.categoryId) ?? 999) : 1000;
+        const catOrdB = b.categoryId ? (categoryOrderMap.get(b.categoryId) ?? 999) : 1000;
+        if (catOrdA !== catOrdB) return catOrdA - catOrdB;
+        const cmp = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+        if (cmp !== 0) return cmp;
       }
-      const dir = sortMode === 'alpha_desc' ? -1 : 1;
-      const cmp = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
-        numeric: true,
-        sensitivity: 'base',
-      });
-      if (cmp !== 0) return cmp * dir;
       return a.bauteilnummer.localeCompare(b.bauteilnummer, 'de', {
         numeric: true,
         sensitivity: 'base',
@@ -1452,8 +1571,40 @@ export function buildAggregatedFasteners(
   }
 
   const list = Array.from(map.values());
+  for (const f of list) {
+    f.usages.sort((u1, u2) =>
+      comparePathSegments(u1.item.pathSegments, u2.item.pathSegments)
+    );
+  }
+
   list.sort((a, b) => {
-    if (sortMode === 'partnumber_asc') {
+    if (sortMode === 'qty_desc' || sortMode === 'qty_asc') {
+      const dir = sortMode === 'qty_desc' ? -1 : 1;
+      if (a.totalAnzahl !== b.totalAnzahl) return (a.totalAnzahl - b.totalAnzahl) * dir;
+    } else if (sortMode === 'category_asc') {
+      const catA = getCategoryById(
+        beistellConfig,
+        a.usages[0] ? getItemCategoryId(a.usages[0].item, beistellConfig) : null
+      );
+      const catB = getCategoryById(
+        beistellConfig,
+        b.usages[0] ? getItemCategoryId(b.usages[0].item, beistellConfig) : null
+      );
+      if (catA && !catB) return -1;
+      if (!catA && catB) return 1;
+      if (catA && catB) {
+        const cmpCat = catA.name.localeCompare(catB.name, 'de', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+        if (cmpCat !== 0) return cmpCat;
+      }
+    } else if (sortMode === 'numbering') {
+      const segA = a.usages[0]?.item.pathSegments ?? [];
+      const segB = b.usages[0]?.item.pathSegments ?? [];
+      const cmpSeg = comparePathSegments(segA, segB);
+      if (cmpSeg !== 0) return cmpSeg;
+    } else if (sortMode === 'partnumber_asc') {
       return a.bauteilnummer.localeCompare(b.bauteilnummer, 'de', {
         numeric: true,
         sensitivity: 'base',
@@ -1475,12 +1626,6 @@ export function buildAggregatedFasteners(
       sensitivity: 'base',
     });
   });
-
-  for (const f of list) {
-    f.usages.sort((u1, u2) =>
-      comparePathSegments(u1.item.pathSegments, u2.item.pathSegments)
-    );
-  }
 
   return list;
 }

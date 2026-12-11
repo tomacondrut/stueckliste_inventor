@@ -40,7 +40,14 @@ export interface ParsedBom {
   };
 }
 
-export type SortMode = 'numbering' | 'alpha_asc' | 'alpha_desc' | 'partnumber_asc';
+export type SortMode =
+  | 'numbering'
+  | 'alpha_asc'
+  | 'alpha_desc'
+  | 'category_asc'
+  | 'qty_desc'
+  | 'qty_asc'
+  | 'partnumber_asc';
 
 export type FilterRuleMode = 'exclude_unchecked' | 'include_only_checked';
 

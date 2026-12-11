@@ -972,6 +972,9 @@ export function App() {
                   <option value="numbering">Nummerierung (1, 1.1, 1.2…)</option>
                   <option value="alpha_asc">Alphabetisch (A–Z)</option>
                   <option value="alpha_desc">Alphabetisch (Z–A)</option>
+                  <option value="category_asc">Kategorie (gruppiert A–Z)</option>
+                  <option value="qty_desc">Anzahl / Gesamtmenge (absteigend)</option>
+                  <option value="qty_asc">Anzahl / Gesamtmenge (aufsteigend)</option>
                   <option value="partnumber_asc">Bauteilnummer (aufsteigend)</option>
                 </select>
               </div>
