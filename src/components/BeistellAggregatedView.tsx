@@ -1,5 +1,5 @@
 import React from 'react';
-import { PackageCheck, Trash2, PlusCircle, MapPin } from 'lucide-react';
+import { PackageCheck, Trash2, PlusCircle, MapPin, Info, Layers } from 'lucide-react';
 import type { AggregatedBeistellteil } from '../types/bom';
 import { formatQty } from '../utils/bomParser';
 
@@ -20,6 +20,11 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
 }) => {
   const totalPieces = items.reduce((sum, item) => sum + item.totalAnzahl, 0);
   const totalOccurrences = items.reduce((sum, item) => sum + item.occurrencesCount, 0);
+  const totalSubsumedPieces = items.reduce((sum, item) => sum + item.subsumedTotalAnzahl, 0);
+  const totalSubsumedOccurrences = items.reduce(
+    (sum, item) => sum + item.subsumedUsages.length,
+    0
+  );
 
   if (items.length === 0) {
     return (
@@ -62,6 +67,18 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
         </div>
       </div>
 
+      {totalSubsumedOccurrences > 0 && (
+        <div className="info-banner-amber">
+          <Info size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+          <span>
+            <strong>Doppelzählung automatisch verhindert:</strong> {totalSubsumedOccurrences}{' '}
+            Unterposition{totalSubsumedOccurrences === 1 ? '' : 'en'} ({formatQty(totalSubsumedPieces)}{' '}
+            Stk) sind bereits Bestandteil einer komplett gelieferten Beistell-Baugruppe und wurden
+            daher <strong>nicht</strong> zur separaten Gesamtsumme hinzugezählt.
+          </span>
+        </div>
+      )}
+
       <div className="table-card">
         <div className="table-scroll">
           <table className="bom-table">
@@ -97,7 +114,14 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                         <span className="no-art-badge">ohne Artikelnr.</span>
                       )}
                     </td>
-                    <td style={{ fontWeight: 600 }}>{agg.bezeichnung1 || '—'}</td>
+                    <td style={{ fontWeight: 600 }}>
+                      <div>{agg.bezeichnung1 || '—'}</div>
+                      {agg.isAssembly && (
+                        <span className="komplett-bg-tag">
+                          <Layers size={10} /> Komplette Baugruppe
+                        </span>
+                      )}
+                    </td>
                     <td style={{ color: 'var(--ink-secondary)' }}>{agg.bezeichnung2}</td>
                     <td style={{ color: 'var(--ink-muted)', fontSize: 12.5 }}>
                       {agg.beschreibung}
@@ -125,6 +149,21 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                             <span className="usage-path">{u.fullPath}</span>
                           </div>
                         ))}
+                        {agg.subsumedUsages.length > 0 && (
+                          <div className="subsumed-hint-pill">
+                            <Info size={11} style={{ flexShrink: 0 }} />
+                            <span>
+                              Nicht doppelt gezählt ({formatQty(agg.subsumedTotalAnzahl)} Stk bereits
+                              in Beistell-BG):{' '}
+                              {agg.subsumedUsages
+                                .map(
+                                  (s) =>
+                                    `Pos ${s.item.objekt} in BG ${s.coveredByAncestor.objekt} (${formatQty(s.totalAnzahl)} Stk)`
+                                )
+                                .join(', ')}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </td>
                     <td>

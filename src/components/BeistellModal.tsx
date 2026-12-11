@@ -1,7 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { PackageCheck, Search, X, CheckSquare, Square } from 'lucide-react';
+import { PackageCheck, Search, X, CheckSquare, Square, Layers } from 'lucide-react';
 import type { BeistellteilConfig, BomItem, ParsedBom } from '../types/bom';
-import { formatQty, getBeistellteilNote, isItemBeistellteil } from '../utils/bomParser';
+import {
+  formatQty,
+  getBeistellteilAncestor,
+  getBeistellteilNote,
+  isEffectiveBeistellteil,
+  isItemBeistellteil,
+} from '../utils/bomParser';
 
 interface BeistellModalProps {
   bom: ParsedBom;
@@ -22,7 +28,10 @@ interface PartRow {
   bezeichnung2: string;
   beschreibung: string;
   occurrences: BomItem[];
-  totalAnzahl: number;
+  effectiveOccurrencesCount: number;
+  subsumedOccurrencesCount: number;
+  effectiveTotalAnzahl: number;
+  subsumedTotalAnzahl: number;
   isDoc: boolean;
   allSelected: boolean;
   someSelected: boolean;
@@ -53,11 +62,19 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
     const map = new Map<string, PartRow>();
     for (const item of visibleBomItems) {
       if (!item.bauteilnummer) continue;
+      const covered = getBeistellteilAncestor(item, bom, beistellConfig, includeDoc) !== null;
       const existing = map.get(item.bauteilnummer);
       if (existing) {
         existing.occurrences.push(item);
-        existing.totalAnzahl =
-          Math.round((existing.totalAnzahl + item.totalAnzahl) * 10000) / 10000;
+        if (covered) {
+          existing.subsumedOccurrencesCount += 1;
+          existing.subsumedTotalAnzahl =
+            Math.round((existing.subsumedTotalAnzahl + item.totalAnzahl) * 10000) / 10000;
+        } else {
+          existing.effectiveOccurrencesCount += 1;
+          existing.effectiveTotalAnzahl =
+            Math.round((existing.effectiveTotalAnzahl + item.totalAnzahl) * 10000) / 10000;
+        }
       } else {
         map.set(item.bauteilnummer, {
           bauteilnummer: item.bauteilnummer,
@@ -65,7 +82,10 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
           bezeichnung2: item.bezeichnung2,
           beschreibung: item.beschreibung,
           occurrences: [item],
-          totalAnzahl: item.totalAnzahl,
+          effectiveOccurrencesCount: covered ? 0 : 1,
+          subsumedOccurrencesCount: covered ? 1 : 0,
+          effectiveTotalAnzahl: covered ? 0 : item.totalAnzahl,
+          subsumedTotalAnzahl: covered ? item.totalAnzahl : 0,
           isDoc: item.isDoc,
           allSelected: false,
           someSelected: false,
@@ -78,13 +98,18 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
     const result: PartRow[] = [];
 
     for (const row of map.values()) {
-      const selectedCount = row.occurrences.filter((o) =>
+      const effectiveSelectedCount = row.occurrences.filter((o) =>
+        isEffectiveBeistellteil(o, bom, beistellConfig, includeDoc)
+      ).length;
+      const directSelectedCount = row.occurrences.filter((o) =>
         isItemBeistellteil(o, beistellConfig)
       ).length;
-      row.allSelected = selectedCount === row.occurrences.length && selectedCount > 0;
-      row.someSelected = selectedCount > 0;
+      row.allSelected =
+        row.effectiveOccurrencesCount > 0 &&
+        effectiveSelectedCount === row.effectiveOccurrencesCount;
+      row.someSelected = effectiveSelectedCount > 0 || directSelectedCount > 0;
 
-      if (onlySelectedTab && !row.someSelected) continue;
+      if (onlySelectedTab && effectiveSelectedCount === 0) continue;
 
       if (tokens.length > 0) {
         const hay =
@@ -103,22 +128,26 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
     });
 
     return result;
-  }, [visibleBomItems, beistellConfig, searchQuery, onlySelectedTab]);
+  }, [visibleBomItems, bom, beistellConfig, includeDoc, searchQuery, onlySelectedTab]);
 
   const positionRows: BomItem[] = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
 
     return visibleBomItems.filter((item) => {
-      if (onlySelectedTab && !isItemBeistellteil(item, beistellConfig)) return false;
+      if (onlySelectedTab && !isEffectiveBeistellteil(item, bom, beistellConfig, includeDoc)) {
+        return false;
+      }
       if (tokens.length > 0 && !tokens.every((t) => item.searchText.includes(t))) return false;
       return true;
     });
-  }, [visibleBomItems, beistellConfig, searchQuery, onlySelectedTab]);
+  }, [visibleBomItems, bom, beistellConfig, includeDoc, searchQuery, onlySelectedTab]);
 
   const totalSelectedPositions = useMemo(
-    () => visibleBomItems.filter((i) => isItemBeistellteil(i, beistellConfig)).length,
-    [visibleBomItems, beistellConfig]
+    () =>
+      visibleBomItems.filter((i) => isEffectiveBeistellteil(i, bom, beistellConfig, includeDoc))
+        .length,
+    [visibleBomItems, bom, beistellConfig, includeDoc]
   );
 
   const displayedCount = scope === 'by_part' ? partRows.length : positionRows.length;
@@ -282,8 +311,18 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
                         )}
                         <span style={{ fontWeight: 600 }}>{row.bezeichnung1 || '—'}</span>
                         <span className="badge-count subtle">
-                          {row.occurrences.length}× verbaut · Ges. {formatQty(row.totalAnzahl)} Stk
+                          {row.effectiveOccurrencesCount}× separat · Ges.{' '}
+                          {formatQty(row.effectiveTotalAnzahl)} Stk
                         </span>
+                        {row.subsumedOccurrencesCount > 0 && (
+                          <span
+                            className="covered-beistell-badge"
+                            title="Diese Stückzahl ist bereits in komplett gelieferten Beistell-Baugruppen enthalten und wird nicht doppelt gezählt."
+                          >
+                            <Layers size={10} />+{formatQty(row.subsumedTotalAnzahl)} Stk in
+                            Beistell-BG
+                          </span>
+                        )}
                       </div>
                       <div className="result-sub-line">
                         {[row.bezeichnung2, row.beschreibung].filter(Boolean).join(' · ')}
@@ -307,17 +346,27 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
             ) : (
               <div className="result-list">
                 {positionRows.slice(0, 250).map((item) => {
-                  const selected = isItemBeistellteil(item, beistellConfig);
+                  const coveringAncestor = getBeistellteilAncestor(
+                    item,
+                    bom,
+                    beistellConfig,
+                    includeDoc
+                  );
+                  const selected = isEffectiveBeistellteil(item, bom, beistellConfig, includeDoc);
                   const note = getBeistellteilNote(item, beistellConfig);
                   return (
                     <div
                       key={item.id}
                       className={`result-item ${selected ? 'is-selected-amber' : ''}`}
-                      style={{ cursor: 'default' }}
+                      style={{
+                        cursor: 'default',
+                        opacity: coveringAncestor ? 0.72 : 1,
+                      }}
                     >
                       <input
                         type="checkbox"
                         checked={selected}
+                        disabled={coveringAncestor !== null}
                         onChange={(e) => onSetPositionBeistellteil(item, e.target.checked)}
                       />
                       <div className="result-main">
@@ -334,6 +383,11 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
                           <span className="badge-count subtle">
                             Anz. {formatQty(item.anzahl)} · Ges. {formatQty(item.totalAnzahl)}
                           </span>
+                          {coveringAncestor && (
+                            <span className="covered-beistell-badge">
+                              <Layers size={10} /> In BG {coveringAncestor.objekt} enthalten
+                            </span>
+                          )}
                         </div>
                         <div className="result-sub-line">
                           {[

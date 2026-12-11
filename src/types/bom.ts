@@ -78,6 +78,7 @@ export interface AggregatedBeistellteil {
   bezeichnung2: string;
   beschreibung: string;
   isDoc: boolean;
+  isAssembly: boolean;
   totalAnzahl: number;
   occurrencesCount: number;
   note: string;
@@ -89,12 +90,20 @@ export interface AggregatedBeistellteil {
     anzahlPerParent: number;
     totalAnzahl: number;
   }[];
+  /** Occurrences of this same part that are already covered inside a supplied parent assembly (excluded from totalAnzahl) */
+  subsumedUsages: {
+    item: BomItem;
+    coveredByAncestor: BomItem;
+    totalAnzahl: number;
+  }[];
+  subsumedTotalAnzahl: number;
 }
 
 export interface AssemblyBeistellGroup {
   assemblyItem: BomItem;
   entries: {
     item: BomItem;
+    isCompleteAssembly: boolean;
     directParentLabel: string;
     relativePath: string;
     anzahlPerParent: number;

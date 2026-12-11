@@ -1,5 +1,12 @@
 import React from 'react';
-import { ChevronDown, ChevronRight, PackageCheck, PackagePlus, CornerDownRight } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  PackageCheck,
+  PackagePlus,
+  CornerDownRight,
+  Layers,
+} from 'lucide-react';
 import type { BomItem } from '../types/bom';
 import type { FlattenedTreeRow } from '../utils/bomParser';
 import { formatQty } from '../utils/bomParser';
@@ -38,7 +45,7 @@ const BomRow = React.memo<BomRowProps>(
       item.depth === 1 ? 'row-depth-1' : '',
       row.isContextOnly ? 'row-context-only' : '',
       row.isBeistellteil ? 'row-beistellteil' : '',
-      !row.isBeistellteil && row.isInsideBeistellteilAncestor ? 'row-inside-beistell' : '',
+      row.coveredByBeistellAncestor ? 'row-inside-beistell' : '',
     ]
       .filter(Boolean)
       .join(' ');
@@ -122,35 +129,51 @@ const BomRow = React.memo<BomRowProps>(
           </td>
         ))}
         <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-          <button
-            type="button"
-            className={`beistell-toggle-btn ${row.isBeistellteil ? 'active' : ''}`}
-            onClick={() => onToggleBeistellteil(item)}
-            title={
-              beistellAssignScope === 'part' && item.bauteilnummer
-                ? `Beistellteil umschalten für alle ${occurrenceCount} Vorkommen von ${item.bauteilnummer}`
-                : `Beistellteil nur für Position ${item.objekt} umschalten`
-            }
-          >
-            {row.isBeistellteil ? (
-              <>
-                <PackageCheck size={13} />
-                Beistellteil
-              </>
-            ) : (
-              <>
-                <PackagePlus size={13} />
-                Beistellen
-              </>
-            )}
-          </button>
-          {occurrenceCount > 1 && item.bauteilnummer && (
+          {row.coveredByBeistellAncestor ? (
             <span
-              className="occurrence-hint"
-              title={`Artikel ${item.bauteilnummer} kommt ${occurrenceCount}× in der Stückliste vor`}
+              className={`covered-beistell-badge ${row.isDirectlyMarkedBeistellteil ? 'also-separate' : ''}`}
+              title={
+                row.isDirectlyMarkedBeistellteil
+                  ? `Bereits in komplett gelieferter Beistell-Baugruppe ${row.coveredByBeistellAncestor.objekt} (${row.coveredByBeistellAncestor.bezeichnung1}) enthalten – wird NICHT doppelt zur Gesamtsumme gezählt.`
+                  : `Unterteil der komplett gelieferten Beistell-Baugruppe ${row.coveredByBeistellAncestor.objekt} (${row.coveredByBeistellAncestor.bezeichnung1}).`
+              }
             >
-              {occurrenceCount}×
+              <Layers size={11} />
+              In BG {row.coveredByBeistellAncestor.objekt} enthalten
             </span>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={`beistell-toggle-btn ${row.isBeistellteil ? 'active' : ''}`}
+                onClick={() => onToggleBeistellteil(item)}
+                title={
+                  beistellAssignScope === 'part' && item.bauteilnummer
+                    ? `Beistellteil umschalten für alle ${occurrenceCount} Vorkommen von ${item.bauteilnummer}`
+                    : `Beistellteil nur für Position ${item.objekt} umschalten`
+                }
+              >
+                {row.isBeistellteil ? (
+                  <>
+                    <PackageCheck size={13} />
+                    {row.hasVisibleChildren ? 'Beistell-BG' : 'Beistellteil'}
+                  </>
+                ) : (
+                  <>
+                    <PackagePlus size={13} />
+                    Beistellen
+                  </>
+                )}
+              </button>
+              {occurrenceCount > 1 && item.bauteilnummer && (
+                <span
+                  className="occurrence-hint"
+                  title={`Artikel ${item.bauteilnummer} kommt ${occurrenceCount}× in der Stückliste vor`}
+                >
+                  {occurrenceCount}×
+                </span>
+              )}
+            </>
           )}
         </td>
       </tr>

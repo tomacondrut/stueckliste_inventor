@@ -307,13 +307,49 @@ export function formatShortItemLabel(item: BomItem): string {
 }
 
 /**
- * Determines if an item is marked as a Beistellteil
+ * Determines if an item is directly marked as a Beistellteil (ignoring ancestor coverage).
  */
 export function isItemBeistellteil(item: BomItem, config: BeistellteilConfig): boolean {
   if (config.excludedPositions.includes(item.id)) return false;
   if (config.suppliedPositions.includes(item.id)) return true;
   if (item.bauteilnummer && config.suppliedPartNumbers.includes(item.bauteilnummer)) return true;
   return false;
+}
+
+/**
+ * Returns the outermost ancestor assembly that is itself marked as a Beistellteil.
+ * If non-null, `item` is already delivered as part of that complete assembly and must NOT be double-counted.
+ */
+export function getBeistellteilAncestor(
+  item: BomItem,
+  bom: ParsedBom,
+  config: BeistellteilConfig,
+  includeDoc: boolean
+): BomItem | null {
+  for (const ancId of item.ancestorPathIds) {
+    const anc = bom.byId[ancId];
+    if (!anc) continue;
+    if (!includeDoc && anc.isDoc) continue;
+    if (isItemBeistellteil(anc, config)) {
+      return anc;
+    }
+  }
+  return null;
+}
+
+/**
+ * Determines if an item is an EFFECTIVE (counted) Beistellteil:
+ * marked as Beistellteil AND NOT already contained inside a supplied parent Beistellteil assembly.
+ */
+export function isEffectiveBeistellteil(
+  item: BomItem,
+  bom: ParsedBom,
+  config: BeistellteilConfig,
+  includeDoc: boolean
+): boolean {
+  if (!includeDoc && item.isDoc) return false;
+  if (!isItemBeistellteil(item, config)) return false;
+  return getBeistellteilAncestor(item, bom, config, includeDoc) === null;
 }
 
 export function getBeistellteilNote(item: BomItem, config: BeistellteilConfig): string {
@@ -375,7 +411,7 @@ export function evaluateFilterVisibility(
       if (!checked.has(key)) return false;
     }
 
-    if (onlyBeistellteile && !isItemBeistellteil(item, beistellConfig)) {
+    if (onlyBeistellteile && !isEffectiveBeistellteil(item, bom, beistellConfig, includeDoc)) {
       return false;
     }
 
@@ -495,9 +531,13 @@ export interface FlattenedTreeRow {
   hasVisibleChildren: boolean;
   isExpanded: boolean;
   isContextOnly: boolean;
+  /** True only when this item is an effective (counted) Beistellteil */
   isBeistellteil: boolean;
+  /** True when this item's own part/position is marked as Beistellteil, even if subsumed by a parent assembly */
+  isDirectlyMarkedBeistellteil: boolean;
   hasBeistellteilDescendant: boolean;
-  isInsideBeistellteilAncestor: boolean;
+  /** Outermost ancestor assembly that is delivered completely as a Beistellteil */
+  coveredByBeistellAncestor: BomItem | null;
 }
 
 /**
@@ -534,7 +574,7 @@ export function buildFlattenedTree(
 
   const rows: FlattenedTreeRow[] = [];
 
-  const walk = (ids: string[], insideBeistellAncestor: boolean) => {
+  const walk = (ids: string[], coveringAncestor: BomItem | null) => {
     const filtered = ids.filter((id) => visibleIds.has(id));
     const sorted = sortItemIds(filtered, bom.byId, sortMode);
 
@@ -544,7 +584,8 @@ export function buildFlattenedTree(
       const visChildren = item.childrenIds.filter((cid) => visibleIds.has(cid));
       const hasVisChildren = visChildren.length > 0;
       const isExpanded = hasVisChildren && (autoExpandAll || expandedIds.has(id));
-      const isBeistell = isItemBeistellteil(item, beistellConfig);
+      const directBeistell = isItemBeistellteil(item, beistellConfig);
+      const effectiveBeistell = directBeistell && coveringAncestor === null;
 
       rows.push({
         item,
@@ -552,23 +593,26 @@ export function buildFlattenedTree(
         hasVisibleChildren: hasVisChildren,
         isExpanded,
         isContextOnly: contextOnlyIds.has(id),
-        isBeistellteil: isBeistell,
-        hasBeistellteilDescendant: hasBeistellDescendant.has(id),
-        isInsideBeistellteilAncestor: insideBeistellAncestor,
+        isBeistellteil: effectiveBeistell,
+        isDirectlyMarkedBeistellteil: directBeistell,
+        hasBeistellteilDescendant: coveringAncestor === null && hasBeistellDescendant.has(id),
+        coveredByBeistellAncestor: coveringAncestor,
       });
 
       if (isExpanded) {
-        walk(visChildren, insideBeistellAncestor || isBeistell);
+        walk(visChildren, coveringAncestor ?? (effectiveBeistell ? item : null));
       }
     }
   };
 
-  walk(bom.rootIds, false);
+  walk(bom.rootIds, null);
   return rows;
 }
 
 /**
- * Computes aggregated Beistellteile across all assemblies (respecting DOC toggle & active exclude filters).
+ * Computes aggregated Beistellteile across all assemblies.
+ * Items located inside a parent assembly that is itself a Beistellteil are NOT added to totalAnzahl
+ * (they are tracked in `subsumedUsages` for transparency so nothing is double-counted).
  */
 export function buildAggregatedBeistellteile(
   bom: ParsedBom,
@@ -577,14 +621,37 @@ export function buildAggregatedBeistellteile(
   sortMode: SortMode
 ): AggregatedBeistellteil[] {
   const map = new Map<string, AggregatedBeistellteil>();
+  const subsumedByPartKey = new Map<
+    string,
+    { item: BomItem; coveredByAncestor: BomItem; totalAnzahl: number }[]
+  >();
 
+  // First pass: collect effective (counted) Beistellteile and record any subsumed occurrences
   for (const item of bom.items) {
     if (!includeDoc && item.isDoc) continue;
+    const coveringAncestor = getBeistellteilAncestor(item, bom, beistellConfig, includeDoc);
+    const key = getPartGroupKey(item);
+
+    if (coveringAncestor !== null) {
+      // Track subsumed occurrence (even if only its part number is marked elsewhere as Beistellteil)
+      const arr = subsumedByPartKey.get(key) ?? [];
+      arr.push({
+        item,
+        coveredByAncestor: coveringAncestor,
+        totalAnzahl: item.totalAnzahl,
+      });
+      subsumedByPartKey.set(key, arr);
+      continue;
+    }
+
     if (!isItemBeistellteil(item, beistellConfig)) continue;
 
-    const key = getPartGroupKey(item);
     const parentItem = item.parentId ? bom.byId[item.parentId] : null;
     const topItem = bom.byId[item.topLevelId] ?? item;
+    const hasVisibleChildren = item.childrenIds.some((cid) => {
+      const c = bom.byId[cid];
+      return c && (includeDoc || !c.isDoc);
+    });
 
     const usage = {
       item,
@@ -603,6 +670,7 @@ export function buildAggregatedBeistellteile(
       existing.totalAnzahl = roundQty(existing.totalAnzahl + item.totalAnzahl);
       existing.occurrencesCount += 1;
       existing.usages.push(usage);
+      if (hasVisibleChildren) existing.isAssembly = true;
       if (!existing.note) {
         existing.note = getBeistellteilNote(item, beistellConfig);
       }
@@ -614,11 +682,25 @@ export function buildAggregatedBeistellteile(
         bezeichnung2: item.bezeichnung2,
         beschreibung: item.beschreibung,
         isDoc: item.isDoc,
+        isAssembly: hasVisibleChildren,
         totalAnzahl: item.totalAnzahl,
         occurrencesCount: 1,
         note: getBeistellteilNote(item, beistellConfig),
         usages: [usage],
+        subsumedUsages: [],
+        subsumedTotalAnzahl: 0,
       });
+    }
+  }
+
+  // Attach subsumed occurrence info to matching aggregated parts (for transparency, NOT added to totalAnzahl)
+  for (const [key, agg] of map.entries()) {
+    const subs = subsumedByPartKey.get(key);
+    if (subs && subs.length > 0) {
+      agg.subsumedUsages = subs.sort((a, b) =>
+        comparePathSegments(a.item.pathSegments, b.item.pathSegments)
+      );
+      agg.subsumedTotalAnzahl = roundQty(subs.reduce((s, x) => s + x.totalAnzahl, 0));
     }
   }
 
@@ -650,6 +732,7 @@ export function buildAggregatedBeistellteile(
 
 /**
  * Computes Beistellteile grouped by top-level assembly (separat pro Baugruppe).
+ * Excludes items already covered by a supplied parent Beistellteil assembly.
  */
 export function buildBeistellteileByAssembly(
   bom: ParsedBom,
@@ -660,20 +743,24 @@ export function buildBeistellteileByAssembly(
   const groupMap = new Map<string, AssemblyBeistellGroup>();
 
   for (const item of bom.items) {
-    if (!includeDoc && item.isDoc) continue;
-    if (!isItemBeistellteil(item, beistellConfig)) continue;
+    if (!isEffectiveBeistellteil(item, bom, beistellConfig, includeDoc)) continue;
 
     const topItem = bom.byId[item.topLevelId] ?? item;
     const directParent = item.parentId ? bom.byId[item.parentId] : null;
+    const hasVisibleChildren = item.childrenIds.some((cid) => {
+      const c = bom.byId[cid];
+      return c && (includeDoc || !c.isDoc);
+    });
     const relativePath =
       item.ancestorPathLabels.length > 1
         ? item.ancestorPathLabels.slice(1).join(' > ')
         : item.depth === 1
-          ? 'Direkt auf Hauptebene'
+          ? 'Komplette Hauptbaugruppe (Ebene 1)'
           : 'Direkt in Hauptbaugruppe';
 
     const entry = {
       item,
+      isCompleteAssembly: hasVisibleChildren,
       directParentLabel: directParent ? formatShortItemLabel(directParent) : 'Hauptebene',
       relativePath,
       anzahlPerParent: item.anzahl,

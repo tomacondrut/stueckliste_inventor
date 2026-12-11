@@ -736,8 +736,71 @@ textarea {
   box-shadow: inset 4px 0 0 #d97706;
 }
 
+.bom-table tbody tr.row-inside-beistell > td {
+  background-color: #fffdf4;
+}
+
 .bom-table tbody tr.row-inside-beistell > td:first-child {
   box-shadow: inset 3px 0 0 #fcd34d;
+}
+
+.covered-beistell-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--amber-soft);
+  border: 1px solid #fcd34d;
+  color: var(--amber-ink);
+  white-space: nowrap;
+}
+
+.covered-beistell-badge.also-separate {
+  background: #fef3c7;
+  border-color: #d97706;
+  color: #78350f;
+}
+
+.komplett-bg-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--amber-bg);
+  color: var(--amber-dark);
+  border: 1px solid #fcd34d;
+}
+
+.info-banner-amber {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 14px;
+  background: var(--amber-soft);
+  border: 1px solid #fcd34d;
+  border-radius: var(--radius-sm);
+  color: var(--amber-dark);
+  font-size: 12.5px;
+}
+
+.subsumed-hint-pill {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin-top: 2px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  background: #fffbeb;
+  border: 1px dashed #f59e0b;
+  color: #92400e;
 }
 
 /* Tree cell indentation */

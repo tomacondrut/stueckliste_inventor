@@ -98,7 +98,14 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
                         <span className="part-num">{entry.item.bauteilnummer || '—'}</span>
                       )}
                     </td>
-                    <td style={{ fontWeight: 500 }}>{entry.item.bezeichnung1}</td>
+                    <td style={{ fontWeight: 500 }}>
+                      <div>{entry.item.bezeichnung1}</div>
+                      {entry.isCompleteAssembly && (
+                        <span className="komplett-bg-tag">
+                          <Layers size={10} /> Komplette Baugruppe
+                        </span>
+                      )}
+                    </td>
                     <td style={{ color: 'var(--ink-secondary)' }}>{entry.item.bezeichnung2}</td>
                     <td style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
                       {entry.relativePath}

@@ -31,7 +31,6 @@ import {
   evaluateFilterVisibility,
   formatQty,
   getExpandedIdsForDepth,
-  isItemBeistellteil,
 } from './bomParser';
 
 /**
@@ -265,7 +264,7 @@ export function generateSupplierPdf(
   if (options.includeAggregatedBeistell) {
     drawSectionHeading(
       'Beistellteile - Gesamtübersicht (summiert über alle Baugruppen)',
-      'Alle von uns mitgelieferten Artikel mit Gesamtstückzahl und sämtlichen Verbauorten.'
+      'Alle separat gelieferten Beistellteile inkl. Verbauorten. Unterteile kompletter Beistell-Baugruppen sind nicht doppelt gezählt.'
     );
 
     if (aggregated.length === 0) {
@@ -281,20 +280,31 @@ export function generateSupplierPdf(
         : [['#', 'Bauteilnr.', 'Bezeichnung 1', 'Bezeichnung 2 / Maße', 'Beschreibung', 'Gesamt', 'Verbaut in (Position & Menge)']];
 
       const body = aggregated.map((agg, idx) => {
-        const usageLines = agg.usages
-          .map(
-            (u) =>
-              `Pos ${u.item.objekt} (${formatQty(u.totalAnzahl)} Stk): ${u.parentLabel}`
-          )
-          .join('\n');
+        const usageLinesList = agg.usages.map(
+          (u) => `Pos ${u.item.objekt} (${formatQty(u.totalAnzahl)} Stk): ${u.parentLabel}`
+        );
+        if (agg.subsumedUsages.length > 0) {
+          const subStr = agg.subsumedUsages
+            .map(
+              (s) =>
+                `Pos ${s.item.objekt} in BG ${s.coveredByAncestor.objekt} (${formatQty(s.totalAnzahl)} Stk)`
+            )
+            .join(', ');
+          usageLinesList.push(
+            `[Nicht doppelt gezählt - bereits in Beistell-BG: ${subStr}]`
+          );
+        }
+        const bez1Label = agg.isAssembly
+          ? `${agg.bezeichnung1 || '-'} [Komplett-BG]`
+          : agg.bezeichnung1 || '-';
         const row = [
           String(idx + 1),
           sanitizePdfText(agg.bauteilnummer || '-'),
-          sanitizePdfText(agg.bezeichnung1 || '-'),
+          sanitizePdfText(bez1Label),
           sanitizePdfText(agg.bezeichnung2 || ''),
           sanitizePdfText(agg.beschreibung || ''),
           formatQty(agg.totalAnzahl),
-          sanitizePdfText(usageLines),
+          sanitizePdfText(usageLinesList.join('\n')),
         ];
         if (hasAnyNote) row.push(sanitizePdfText(agg.note || ''));
         return row;
@@ -390,7 +400,7 @@ export function generateSupplierPdf(
           sanitizePdfText(entry.item.objekt),
           sanitizePdfText(entry.item.bauteilnummer || '-'),
           sanitizePdfText(
-            `${entry.item.bezeichnung1}${entry.item.bezeichnung2 ? ' - ' + entry.item.bezeichnung2 : ''}`
+            `${entry.item.bezeichnung1}${entry.isCompleteAssembly ? ' [Komplett-BG]' : ''}${entry.item.bezeichnung2 ? ' - ' + entry.item.bezeichnung2 : ''}`
           ),
           sanitizePdfText(entry.item.beschreibung || ''),
           sanitizePdfText(entry.relativePath),
@@ -468,14 +478,25 @@ export function generateSupplierPdf(
     );
 
     const beistellRowIndices = new Set<number>();
+    const coveredByBgRowIndices = new Set<number>();
     const hasChildBeistellIndices = new Set<number>();
 
     const body = flatRows.map((row, idx) => {
-      const isB = isItemBeistellteil(row.item, ctx.beistellConfig);
+      const isB = row.isBeistellteil;
       if (isB) beistellRowIndices.add(idx);
+      else if (row.coveredByBeistellAncestor) coveredByBgRowIndices.add(idx);
       else if (row.hasBeistellteilDescendant) hasChildBeistellIndices.add(idx);
 
       const indent = row.item.depth > 1 ? '  '.repeat(row.item.depth - 1) + '|- ' : '';
+      const statusLabel = isB
+        ? row.hasVisibleChildren
+          ? 'BEISTELL-BG'
+          : 'BEISTELLTEIL'
+        : row.coveredByBeistellAncestor
+          ? `in BG ${row.coveredByBeistellAncestor.objekt}`
+          : row.hasBeistellteilDescendant
+            ? 'enthält BT'
+            : '';
       return [
         sanitizePdfText(`${indent}${row.item.objekt}`),
         sanitizePdfText(row.item.bauteilnummer || '-'),
@@ -484,7 +505,7 @@ export function generateSupplierPdf(
         sanitizePdfText(row.item.bezeichnung1 || ''),
         sanitizePdfText(row.item.bezeichnung2 || ''),
         sanitizePdfText(row.item.beschreibung || ''),
-        isB ? 'BEISTELLTEIL' : row.hasBeistellteilDescendant ? 'enthält BT' : '',
+        sanitizePdfText(statusLabel),
       ];
     });
 
@@ -522,6 +543,13 @@ export function generateSupplierPdf(
             data.cell.styles.textColor = [120, 53, 15];
             if (data.column.index === 0 || data.column.index === 1 || data.column.index === 7) {
               data.cell.styles.fontStyle = 'bold';
+            }
+          } else if (coveredByBgRowIndices.has(data.row.index)) {
+            data.cell.styles.fillColor = [255, 251, 235];
+            data.cell.styles.textColor = [120, 113, 108];
+            if (data.column.index === 7) {
+              data.cell.styles.fontStyle = 'italic';
+              data.cell.styles.textColor = amberText;
             }
           } else if (hasChildBeistellIndices.has(data.row.index) && data.column.index === 7) {
             data.cell.styles.textColor = amberBorder;
