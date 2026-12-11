@@ -70,6 +70,31 @@ function hexToRgb(hex: string): [number, number, number] {
   return [r, g, b];
 }
 
+/**
+ * Measures the widest string in a column using jsPDF's exact font metrics so
+ * labels like "Befestigungsmaterial" or "Wir (Zukauf / Bestellung)" stay on one line
+ * without wasting unnecessary space.
+ */
+function computeFitColumnWidth(
+  doc: jsPDF,
+  texts: string[],
+  fontSize: number,
+  fontStyle: 'normal' | 'bold',
+  padMm: number,
+  minMm: number,
+  maxMm: number
+): number {
+  doc.setFont('helvetica', fontStyle);
+  doc.setFontSize(fontSize);
+  let widest = 0;
+  for (const t of texts) {
+    if (!t) continue;
+    const w = doc.getTextWidth(sanitizePdfText(t));
+    if (w > widest) widest = w;
+  }
+  return Math.min(maxMm, Math.max(minMm, Math.ceil(widest + padMm)));
+}
+
 export interface PdfExportContext {
   bom: ParsedBom;
   beistellConfig: BeistellteilConfig;
@@ -551,6 +576,34 @@ export function generateSupplierPdf(
           return row;
         });
 
+        const catColWidth = computeFitColumnWidth(
+          doc,
+          ['Kategorie', ...body.map((r) => String(r[1]))],
+          7.8,
+          'bold',
+          5.0,
+          26,
+          options.orientation === 'landscape' ? 52 : 39
+        );
+        const bnColWidth = computeFitColumnWidth(
+          doc,
+          ['Bauteilnr.', ...body.map((r) => String(r[2]))],
+          7.8,
+          'bold',
+          4.5,
+          22,
+          32
+        );
+        const qtyColWidth = computeFitColumnWidth(
+          doc,
+          ['Gesamt', ...body.map((r) => String(r[6]))],
+          7.8,
+          'bold',
+          4.5,
+          19,
+          26
+        );
+
         runAutoTable(doc, {
           startY: cursorY,
           margin: { left: marginX, right: marginX, bottom: 14 },
@@ -577,9 +630,9 @@ export function generateSupplierPdf(
           },
           columnStyles: {
             0: { cellWidth: 13, halign: 'center', cellPadding: { top: 1.9, bottom: 1.9, left: 1.2, right: 1.2 } },
-            1: { cellWidth: 34, fontStyle: 'bold' },
-            2: { cellWidth: 23, fontStyle: 'bold' },
-            6: { cellWidth: 19, halign: 'right', fontStyle: 'bold', textColor: rgb },
+            1: { cellWidth: catColWidth, fontStyle: 'bold' },
+            2: { cellWidth: bnColWidth, fontStyle: 'bold' },
+            6: { cellWidth: qtyColWidth, halign: 'right', fontStyle: 'bold', textColor: rgb },
           },
           didParseCell: (data) => {
             if (data.section === 'body' && data.column.index === 1) {
@@ -675,18 +728,54 @@ export function generateSupplierPdf(
         return row;
       });
 
+      const bnColWidth = computeFitColumnWidth(
+        doc,
+        ['Bauteilnr.', ...body.map((r) => String(r[1]))],
+        7.6,
+        'bold',
+        4.5,
+        21,
+        31
+      );
+      const catColWidth = computeFitColumnWidth(
+        doc,
+        ['Kategorie', ...body.map((r) => String(r[catColIdx]))],
+        7.6,
+        'bold',
+        5.0,
+        25,
+        options.orientation === 'landscape' ? (showLoc ? 44 : 52) : showLoc ? 32 : 39
+      );
+      const qtyColWidth = computeFitColumnWidth(
+        doc,
+        ['Gesamt', ...body.map((r) => String(r[qtyColIdx]))],
+        7.6,
+        'bold',
+        4.5,
+        18,
+        25
+      );
       const columnStyles: UserOptions['columnStyles'] = {
         0: { cellWidth: 13, halign: 'center', cellPadding: { top: 2, bottom: 2, left: 1.2, right: 1.2 } },
-        1: { cellWidth: 21, fontStyle: 'bold' },
-        [catColIdx]: { cellWidth: 28, fontStyle: 'bold' },
-        [qtyColIdx]: { cellWidth: 18, halign: 'right', fontStyle: 'bold', textColor: amberText },
+        1: { cellWidth: bnColWidth, fontStyle: 'bold' },
+        [catColIdx]: { cellWidth: catColWidth, fontStyle: 'bold' },
+        [qtyColIdx]: { cellWidth: qtyColWidth, halign: 'right', fontStyle: 'bold', textColor: amberText },
       };
       if (buyerColIdx >= 0) {
-        columnStyles[buyerColIdx] = { cellWidth: 28, fontStyle: 'bold' };
+        const buyerColWidth = computeFitColumnWidth(
+          doc,
+          ['Einkäufer', ...body.map((r) => String(r[buyerColIdx]))],
+          7.6,
+          'bold',
+          5.0,
+          26,
+          options.orientation === 'landscape' ? (showLoc ? 42 : 50) : showLoc ? 30 : 38
+        );
+        columnStyles[buyerColIdx] = { cellWidth: buyerColWidth, fontStyle: 'bold' };
       }
       if (locColIdx >= 0) {
         columnStyles[locColIdx] = {
-          cellWidth: options.orientation === 'landscape' ? (showBuyer ? 60 : 74) : showBuyer ? 38 : 48,
+          cellWidth: options.orientation === 'landscape' ? (showBuyer ? 56 : 70) : showBuyer ? 35 : 44,
           fontSize: 7.0,
         };
       }
@@ -828,17 +917,62 @@ export function generateSupplierPdf(
           return row;
         });
 
+        const bnColWidth = computeFitColumnWidth(
+          doc,
+          ['Bauteilnr.', ...body.map((r) => String(r[1]))],
+          7.5,
+          'bold',
+          4.5,
+          21,
+          31
+        );
+        const catColWidth = computeFitColumnWidth(
+          doc,
+          ['Kategorie', ...body.map((r) => String(r[catColIdx]))],
+          7.5,
+          'bold',
+          5.0,
+          25,
+          options.orientation === 'landscape' ? (showLoc ? 44 : 52) : showLoc ? 32 : 39
+        );
+        const qtyBgWidth = computeFitColumnWidth(
+          doc,
+          ['Menge/BG', ...body.map((r) => String(r[qtyBgIdx]))],
+          7.5,
+          'normal',
+          4.5,
+          18,
+          24
+        );
+        const qtyTotalWidth = computeFitColumnWidth(
+          doc,
+          ['Gesamt', ...body.map((r) => String(r[qtyTotalIdx]))],
+          7.5,
+          'bold',
+          4.5,
+          18,
+          25
+        );
         const columnStyles: UserOptions['columnStyles'] = {
           0: isRolledUp
             ? { cellWidth: 13, halign: 'center', fontStyle: 'bold', cellPadding: { top: 1.8, bottom: 1.8, left: 1.2, right: 1.2 } }
             : { cellWidth: 25, fontStyle: 'bold' },
-          1: { cellWidth: 21, fontStyle: 'bold' },
-          [catColIdx]: { cellWidth: 28, fontStyle: 'bold' },
-          [qtyBgIdx]: { cellWidth: 18, halign: 'right' },
-          [qtyTotalIdx]: { cellWidth: 18, halign: 'right', fontStyle: 'bold', textColor: amberText },
+          1: { cellWidth: bnColWidth, fontStyle: 'bold' },
+          [catColIdx]: { cellWidth: catColWidth, fontStyle: 'bold' },
+          [qtyBgIdx]: { cellWidth: qtyBgWidth, halign: 'right' },
+          [qtyTotalIdx]: { cellWidth: qtyTotalWidth, halign: 'right', fontStyle: 'bold', textColor: amberText },
         };
         if (buyerColIdx >= 0) {
-          columnStyles[buyerColIdx] = { cellWidth: 28, fontStyle: 'bold' };
+          const buyerColWidth = computeFitColumnWidth(
+            doc,
+            ['Einkäufer', ...body.map((r) => String(r[buyerColIdx]))],
+            7.5,
+            'bold',
+            5.0,
+            26,
+            options.orientation === 'landscape' ? (showLoc ? 42 : 50) : showLoc ? 30 : 38
+          );
+          columnStyles[buyerColIdx] = { cellWidth: buyerColWidth, fontStyle: 'bold' };
         }
 
         runAutoTable(doc, {
