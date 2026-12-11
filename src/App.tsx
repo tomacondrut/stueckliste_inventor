@@ -35,6 +35,7 @@ import {
   DEFAULT_BUYERS,
   DEFAULT_CATEGORIES,
   DEFAULT_FASTENER_CONFIG,
+  UNASSIGNED_BUYER_ID,
   buildAggregatedBeistellteile,
   buildAggregatedFasteners,
   buildBeistellteileByAssembly,
@@ -81,6 +82,7 @@ export function App() {
   const [includeDoc, setIncludeDoc] = useState<boolean>(false);
   const [quickSearch, setQuickSearch] = useState<string>('');
   const [onlyBeistellteile, setOnlyBeistellteile] = useState<boolean>(false);
+  const [bomBuyerFilter, setBomBuyerFilter] = useState<string | null>(null);
   const [beistellAssignScope, setBeistellAssignScope] = useState<'part' | 'position'>('part');
 
   // Filters, Beistellteile & Fasteners
@@ -114,6 +116,7 @@ export function App() {
     setExpandedIds(new Set());
     setQuickSearch('');
     setOnlyBeistellteile(false);
+    setBomBuyerFilter(null);
 
     const restored = loadProjectState(parsed.fileName);
     setActiveBuyerFilter(null);
@@ -152,6 +155,7 @@ export function App() {
             '79100': 'cat_emsr',
             '79110': 'cat_emsr',
           },
+          phantomPartNumbers: [],
         });
       } else {
         setBeistellConfig(createEmptyBeistellConfig());
@@ -243,9 +247,18 @@ export function App() {
       savedFilters,
       deferredQuickSearch,
       onlyBeistellteile,
-      beistellConfig
+      beistellConfig,
+      bomBuyerFilter
     );
-  }, [bom, includeDoc, savedFilters, deferredQuickSearch, onlyBeistellteile, beistellConfig]);
+  }, [
+    bom,
+    includeDoc,
+    savedFilters,
+    deferredQuickSearch,
+    onlyBeistellteile,
+    beistellConfig,
+    bomBuyerFilter,
+  ]);
 
   // Clamp depth slider if effectiveMaxDepth shrinks (e.g. when DOC numbers are hidden)
   const maxSliderDepth = Math.max(1, visibility.effectiveMaxDepth);
@@ -269,10 +282,11 @@ export function App() {
     });
   }, []);
 
-  // Auto-expand matched branches during quick search / include-only filter / only-Beistellteile
+  // Auto-expand matched branches during quick search / include-only filter / only-Beistellteile / buyer filter
   const autoExpandForSearch =
     deferredQuickSearch.trim().length > 0 ||
     onlyBeistellteile ||
+    bomBuyerFilter !== null ||
     savedFilters.some((f) => f.enabled && f.mode === 'include_only_checked');
 
   const flattenedRows = useMemo(() => {
@@ -683,6 +697,16 @@ export function App() {
     [handleBatchSetPositions]
   );
 
+  const handleTogglePhantomPart = useCallback((bauteilnummer: string) => {
+    if (!bauteilnummer) return;
+    setBeistellConfig((prev) => {
+      const set = new Set(prev.phantomPartNumbers);
+      if (set.has(bauteilnummer)) set.delete(bauteilnummer);
+      else set.add(bauteilnummer);
+      return { ...prev, phantomPartNumbers: Array.from(set) };
+    });
+  }, []);
+
   const handleRemoveAggregated = useCallback(
     (agg: AggregatedBeistellteil) => {
       if (agg.bauteilnummer) {
@@ -990,13 +1014,24 @@ export function App() {
                   value={sortMode}
                   onChange={(e) => setSortMode(e.target.value as SortMode)}
                 >
-                  <option value="numbering">Nummerierung (1, 1.1, 1.2…)</option>
-                  <option value="alpha_asc">Alphabetisch (A–Z)</option>
-                  <option value="alpha_desc">Alphabetisch (Z–A)</option>
-                  <option value="category_asc">Kategorie (gruppiert A–Z)</option>
-                  <option value="qty_desc">Anzahl / Gesamtmenge (absteigend)</option>
-                  <option value="qty_asc">Anzahl / Gesamtmenge (aufsteigend)</option>
+                  <option value="numbering">Nummerierung (aufsteigend)</option>
+                  <option value="numbering_desc">Nummerierung (absteigend)</option>
+                  <option value="alpha_asc">Bezeichnung 1 (A–Z)</option>
+                  <option value="alpha_desc">Bezeichnung 1 (Z–A)</option>
+                  <option value="bez2_asc">Bezeichnung 2 (A–Z)</option>
+                  <option value="bez2_desc">Bezeichnung 2 (Z–A)</option>
+                  <option value="beschr_asc">Beschreibung (A–Z)</option>
+                  <option value="beschr_desc">Beschreibung (Z–A)</option>
+                  <option value="category_asc">Kategorie (A–Z)</option>
+                  <option value="category_desc">Kategorie (Z–A)</option>
+                  <option value="buyer_asc">Einkäufer (A–Z)</option>
+                  <option value="buyer_desc">Einkäufer (Z–A)</option>
+                  <option value="qty_desc">Gesamtmenge (absteigend)</option>
+                  <option value="qty_asc">Gesamtmenge (aufsteigend)</option>
+                  <option value="qty_bg_desc">Menge / BG (absteigend)</option>
+                  <option value="qty_bg_asc">Menge / BG (aufsteigend)</option>
                   <option value="partnumber_asc">Bauteilnummer (aufsteigend)</option>
+                  <option value="partnumber_desc">Bauteilnummer (absteigend)</option>
                 </select>
               </div>
 
@@ -1100,6 +1135,28 @@ export function App() {
                   <span>Nur Beistellteile & Baugruppenpfad</span>
                 </label>
 
+                <div className="control-group">
+                  <label htmlFor="bom-buyer-filter" style={{ fontWeight: 500, color: 'var(--ink-muted)' }}>
+                    Lieferant:
+                  </label>
+                  <select
+                    id="bom-buyer-filter"
+                    className="select-input"
+                    style={{ fontSize: 12, padding: '5px 8px' }}
+                    value={bomBuyerFilter || ''}
+                    onChange={(e) => setBomBuyerFilter(e.target.value || null)}
+                    title="Stückliste nach zugewiesenem Lieferanten / Einkäufer filtern"
+                  >
+                    <option value="">Alle (kein Filter)</option>
+                    {beistellConfig.buyers.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                    <option value={UNASSIGNED_BUYER_ID}>Nicht zugewiesen</option>
+                  </select>
+                </div>
+
                 <div style={{ flex: 1 }} />
 
                 <div className="control-group">
@@ -1159,6 +1216,7 @@ export function App() {
               beistellAssignScope={beistellAssignScope}
               onToggleExpand={handleToggleExpand}
               onToggleBeistellteil={handleToggleBeistellFromTable}
+              onTogglePhantomPart={handleTogglePhantomPart}
               onAssignBuyer={handleAssignBuyerFromTable}
               onAssignCategory={handleAssignCategoryFromTable}
               extraHeaders={bom.extraHeaders}
@@ -1173,10 +1231,13 @@ export function App() {
               categories={beistellConfig.categories}
               activeBuyerFilter={activeBuyerFilter}
               activeCategoryFilter={activeCategoryFilter}
+              sortMode={sortMode}
+              onChangeSortMode={setSortMode}
               onChangeBuyerFilter={setActiveBuyerFilter}
               onChangeCategoryFilter={setActiveCategoryFilter}
               onAssignBuyer={handleAssignBuyerKey}
               onAssignCategory={handleAssignCategoryKey}
+              onTogglePhantomPart={handleTogglePhantomPart}
               affectedAssembliesCount={byAssemblyBeistellteile.length}
               onUpdateNote={handleUpdateNote}
               onRemoveAggregated={handleRemoveAggregated}
@@ -1194,6 +1255,8 @@ export function App() {
               categories={beistellConfig.categories}
               activeBuyerFilter={activeBuyerFilter}
               activeCategoryFilter={activeCategoryFilter}
+              sortMode={sortMode}
+              onChangeSortMode={setSortMode}
               onChangeBuyerFilter={setActiveBuyerFilter}
               onChangeCategoryFilter={setActiveCategoryFilter}
               summaryLevel={byAssemblySummaryLevel}
@@ -1201,6 +1264,7 @@ export function App() {
               onChangeSummaryLevel={setByAssemblySummaryLevel}
               onAssignBuyer={handleAssignBuyerKey}
               onAssignCategory={handleAssignCategoryKey}
+              onTogglePhantomPart={handleTogglePhantomPart}
               onRemoveEntry={handleRemoveAssemblyEntry}
               onOpenBeistellModal={() => setShowBeistellModal(true)}
               onOpenBuyerManager={() => setShowBuyerModal(true)}
@@ -1214,6 +1278,8 @@ export function App() {
               fastenerConfig={fastenerConfig}
               buyers={beistellConfig.buyers}
               categories={beistellConfig.categories}
+              sortMode={sortMode}
+              onChangeSortMode={setSortMode}
               onChangeScopeMode={(mode) =>
                 setFastenerConfig((prev) => ({ ...prev, scopeMode: mode }))
               }
@@ -1256,6 +1322,7 @@ export function App() {
           onBatchSetPositions={handleBatchSetPositions}
           onAssignBuyer={handleAssignBuyerKey}
           onAssignCategory={handleAssignCategoryKey}
+          onTogglePhantomPart={handleTogglePhantomPart}
           onUpdateNote={handleUpdateNote}
           onOpenBuyerManager={() => setShowBuyerModal(true)}
           onOpenCategoryManager={() => setShowCategoryModal(true)}

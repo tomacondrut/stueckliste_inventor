@@ -723,13 +723,24 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                   value={options.listSortMode}
                   onChange={(e) => update('listSortMode', e.target.value as SortMode)}
                 >
-                  <option value="numbering">Nummerierung (1, 1.1, 1.2…)</option>
-                  <option value="alpha_asc">Alphabetisch (A–Z)</option>
-                  <option value="alpha_desc">Alphabetisch (Z–A)</option>
-                  <option value="category_asc">Kategorie (gruppiert A–Z)</option>
-                  <option value="qty_desc">Anzahl / Gesamtmenge (absteigend)</option>
-                  <option value="qty_asc">Anzahl / Gesamtmenge (aufsteigend)</option>
+                  <option value="numbering">Nummerierung (aufsteigend)</option>
+                  <option value="numbering_desc">Nummerierung (absteigend)</option>
+                  <option value="alpha_asc">Bezeichnung 1 (A–Z)</option>
+                  <option value="alpha_desc">Bezeichnung 1 (Z–A)</option>
+                  <option value="bez2_asc">Bezeichnung 2 (A–Z)</option>
+                  <option value="bez2_desc">Bezeichnung 2 (Z–A)</option>
+                  <option value="beschr_asc">Beschreibung (A–Z)</option>
+                  <option value="beschr_desc">Beschreibung (Z–A)</option>
+                  <option value="category_asc">Kategorie (A–Z)</option>
+                  <option value="category_desc">Kategorie (Z–A)</option>
+                  <option value="buyer_asc">Einkäufer (A–Z)</option>
+                  <option value="buyer_desc">Einkäufer (Z–A)</option>
+                  <option value="qty_desc">Gesamtmenge (absteigend)</option>
+                  <option value="qty_asc">Gesamtmenge (aufsteigend)</option>
+                  <option value="qty_bg_desc">Menge / BG (absteigend)</option>
+                  <option value="qty_bg_asc">Menge / BG (aufsteigend)</option>
                   <option value="partnumber_asc">Bauteilnummer (aufsteigend)</option>
+                  <option value="partnumber_desc">Bauteilnummer (absteigend)</option>
                 </select>
                 <strong style={{ fontSize: 12.5 }}>Format:</strong>
                 <select

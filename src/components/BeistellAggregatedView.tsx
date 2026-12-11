@@ -9,8 +9,9 @@ import {
   RotateCcw,
   Users,
   Tags,
+  GitFork,
 } from 'lucide-react';
-import type { AggregatedBeistellteil, Buyer, Category } from '../types/bom';
+import type { AggregatedBeistellteil, Buyer, Category, SortMode } from '../types/bom';
 import { UNASSIGNED_BUYER_ID, UNASSIGNED_CATEGORY_ID, formatQty } from '../utils/bomParser';
 import { useColumnWidths, type ColumnDef } from '../hooks/useColumnWidths';
 import { ResizableTh } from './ResizableTh';
@@ -22,10 +23,13 @@ interface BeistellAggregatedViewProps {
   categories: Category[];
   activeBuyerFilter: string | null;
   activeCategoryFilter: string | null;
+  sortMode: SortMode;
+  onChangeSortMode: (mode: SortMode) => void;
   onChangeBuyerFilter: (buyerId: string | null) => void;
   onChangeCategoryFilter: (categoryId: string | null) => void;
   onAssignBuyer: (keyOrPartNumber: string, buyerId: string | null) => void;
   onAssignCategory: (keyOrPartNumber: string, categoryId: string | null) => void;
+  onTogglePhantomPart: (bauteilnummer: string) => void;
   affectedAssembliesCount: number;
   onUpdateNote: (keyOrPartNumber: string, note: string) => void;
   onRemoveAggregated: (agg: AggregatedBeistellteil) => void;
@@ -41,10 +45,13 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
   categories,
   activeBuyerFilter,
   activeCategoryFilter,
+  sortMode,
+  onChangeSortMode,
   onChangeBuyerFilter,
   onChangeCategoryFilter,
   onAssignBuyer,
   onAssignCategory,
+  onTogglePhantomPart,
   affectedAssembliesCount,
   onUpdateNote,
   onRemoveAggregated,
@@ -52,6 +59,11 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
   onOpenBuyerManager,
   onOpenCategoryManager,
 }) => {
+  const toggleSort = (asc: SortMode, desc: SortMode, defaultDir: 'asc' | 'desc' = 'asc') => {
+    if (sortMode === asc) onChangeSortMode(desc);
+    else if (sortMode === desc) onChangeSortMode(asc);
+    else onChangeSortMode(defaultDir === 'asc' ? asc : desc);
+  };
   const columns: ColumnDef[] = useMemo(
     () => [
       { id: 'pos', defaultWidth: 52, minWidth: 42 },
@@ -282,25 +294,82 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
             </colgroup>
             <thead>
               <tr>
-                <ResizableTh colId="pos" width={getWidth('pos')} onStartResize={startResize} onResetColumn={resetColumn}>
+                <ResizableTh
+                  colId="pos"
+                  width={getWidth('pos')}
+                  onStartResize={startResize}
+                  onResetColumn={resetColumn}
+                  sortActive={sortMode === 'numbering' || sortMode === 'numbering_desc'}
+                  sortDirection={sortMode === 'numbering_desc' ? 'desc' : 'asc'}
+                  onSort={() => toggleSort('numbering', 'numbering_desc')}
+                  title="Nach Stücklisten-Nummerierung sortieren"
+                >
                   #
                 </ResizableTh>
-                <ResizableTh colId="bn" width={getWidth('bn')} onStartResize={startResize} onResetColumn={resetColumn}>
+                <ResizableTh
+                  colId="bn"
+                  width={getWidth('bn')}
+                  onStartResize={startResize}
+                  onResetColumn={resetColumn}
+                  sortActive={sortMode === 'partnumber_asc' || sortMode === 'partnumber_desc'}
+                  sortDirection={sortMode === 'partnumber_desc' ? 'desc' : 'asc'}
+                  onSort={() => toggleSort('partnumber_asc', 'partnumber_desc')}
+                >
                   Bauteilnummer
                 </ResizableTh>
-                <ResizableTh colId="bez1" width={getWidth('bez1')} onStartResize={startResize} onResetColumn={resetColumn}>
+                <ResizableTh
+                  colId="bez1"
+                  width={getWidth('bez1')}
+                  onStartResize={startResize}
+                  onResetColumn={resetColumn}
+                  sortActive={sortMode === 'alpha_asc' || sortMode === 'alpha_desc'}
+                  sortDirection={sortMode === 'alpha_desc' ? 'desc' : 'asc'}
+                  onSort={() => toggleSort('alpha_asc', 'alpha_desc')}
+                >
                   Bezeichnung 1
                 </ResizableTh>
-                <ResizableTh colId="bez2" width={getWidth('bez2')} onStartResize={startResize} onResetColumn={resetColumn}>
+                <ResizableTh
+                  colId="bez2"
+                  width={getWidth('bez2')}
+                  onStartResize={startResize}
+                  onResetColumn={resetColumn}
+                  sortActive={sortMode === 'bez2_asc' || sortMode === 'bez2_desc'}
+                  sortDirection={sortMode === 'bez2_desc' ? 'desc' : 'asc'}
+                  onSort={() => toggleSort('bez2_asc', 'bez2_desc')}
+                >
                   Bezeichnung 2 / Maße
                 </ResizableTh>
-                <ResizableTh colId="beschr" width={getWidth('beschr')} onStartResize={startResize} onResetColumn={resetColumn}>
+                <ResizableTh
+                  colId="beschr"
+                  width={getWidth('beschr')}
+                  onStartResize={startResize}
+                  onResetColumn={resetColumn}
+                  sortActive={sortMode === 'beschr_asc' || sortMode === 'beschr_desc'}
+                  sortDirection={sortMode === 'beschr_desc' ? 'desc' : 'asc'}
+                  onSort={() => toggleSort('beschr_asc', 'beschr_desc')}
+                >
                   Beschreibung
                 </ResizableTh>
-                <ResizableTh colId="buyer" width={getWidth('buyer')} onStartResize={startResize} onResetColumn={resetColumn}>
+                <ResizableTh
+                  colId="buyer"
+                  width={getWidth('buyer')}
+                  onStartResize={startResize}
+                  onResetColumn={resetColumn}
+                  sortActive={sortMode === 'buyer_asc' || sortMode === 'buyer_desc'}
+                  sortDirection={sortMode === 'buyer_desc' ? 'desc' : 'asc'}
+                  onSort={() => toggleSort('buyer_asc', 'buyer_desc')}
+                >
                   Einkäufer / Beschaffung
                 </ResizableTh>
-                <ResizableTh colId="category" width={getWidth('category')} onStartResize={startResize} onResetColumn={resetColumn}>
+                <ResizableTh
+                  colId="category"
+                  width={getWidth('category')}
+                  onStartResize={startResize}
+                  onResetColumn={resetColumn}
+                  sortActive={sortMode === 'category_asc' || sortMode === 'category_desc'}
+                  sortDirection={sortMode === 'category_desc' ? 'desc' : 'asc'}
+                  onSort={() => toggleSort('category_asc', 'category_desc')}
+                >
                   Kategorie
                 </ResizableTh>
                 <ResizableTh
@@ -309,6 +378,9 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                   onStartResize={startResize}
                   onResetColumn={resetColumn}
                   className="num-col"
+                  sortActive={sortMode === 'qty_desc' || sortMode === 'qty_asc'}
+                  sortDirection={sortMode === 'qty_asc' ? 'asc' : 'desc'}
+                  onSort={() => toggleSort('qty_asc', 'qty_desc', 'desc')}
                 >
                   Gesamtmenge
                 </ResizableTh>
@@ -343,9 +415,23 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                     <td style={{ fontWeight: 600 }}>
                       <div>{agg.bezeichnung1 || '—'}</div>
                       {agg.isAssembly && (
-                        <span className="komplett-bg-tag">
-                          <Layers size={10} /> Komplette Baugruppe
-                        </span>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center', marginTop: 3 }}>
+                          <span className="komplett-bg-tag" style={{ marginTop: 0 }}>
+                            <Layers size={10} /> Komplette Baugruppe
+                          </span>
+                          {agg.bauteilnummer && (
+                            <button
+                              type="button"
+                              className={`phantom-toggle-btn ${agg.isPhantom ? 'active' : ''}`}
+                              style={{ marginTop: 0 }}
+                              onClick={() => onTogglePhantomPart(agg.bauteilnummer)}
+                              title="Phantombaugruppe für Lieferabstimmung: Statt dieser Baugruppe kommen ihre Bauteile/Schweißbaugruppen auf die Lieferantenliste (z. B. Kettenrad in Welle mont)."
+                            >
+                              <GitFork size={10} />
+                              {agg.isPhantom ? 'Phantombaugruppe ✓' : 'Als Phantom'}
+                            </button>
+                          )}
+                        </div>
                       )}
                     </td>
                     <td style={{ color: 'var(--ink-secondary)' }}>{agg.bezeichnung2}</td>

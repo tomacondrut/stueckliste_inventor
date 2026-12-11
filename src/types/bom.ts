@@ -42,12 +42,23 @@ export interface ParsedBom {
 
 export type SortMode =
   | 'numbering'
+  | 'numbering_desc'
   | 'alpha_asc'
   | 'alpha_desc'
+  | 'bez2_asc'
+  | 'bez2_desc'
+  | 'beschr_asc'
+  | 'beschr_desc'
+  | 'buyer_asc'
+  | 'buyer_desc'
   | 'category_asc'
+  | 'category_desc'
   | 'qty_desc'
   | 'qty_asc'
-  | 'partnumber_asc';
+  | 'qty_bg_desc'
+  | 'qty_bg_asc'
+  | 'partnumber_asc'
+  | 'partnumber_desc';
 
 export type FilterRuleMode = 'exclude_unchecked' | 'include_only_checked';
 
@@ -96,6 +107,8 @@ export interface BeistellteilConfig {
   categories: Category[];
   /** Mapping from Bauteilnummer or item ID -> Category.id */
   categoryAssignments: Record<string, string>;
+  /** Part numbers marked as Phantom assemblies for Lieferabstimmung (their children/weldments appear on the list instead of the assembly itself) */
+  phantomPartNumbers: string[];
 }
 
 export type ActiveViewTab =
@@ -147,6 +160,7 @@ export interface AggregatedBeistellteil {
   beschreibung: string;
   isDoc: boolean;
   isAssembly: boolean;
+  isPhantom: boolean;
   totalAnzahl: number;
   occurrencesCount: number;
   note: string;
@@ -177,6 +191,7 @@ export interface AssemblyBeistellEntry {
   /** All occurrences summed into this entry */
   sourceItems: BomItem[];
   isCompleteAssembly: boolean;
+  isPhantom: boolean;
   directParentLabel: string;
   relativePath: string;
   /** Quantity per 1 unit of the grouping assembly */

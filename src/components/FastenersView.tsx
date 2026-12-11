@@ -15,6 +15,7 @@ import type {
   Category,
   FastenerConfig,
   FastenerScopeMode,
+  SortMode,
 } from '../types/bom';
 import { formatQty } from '../utils/bomParser';
 import { useColumnWidths, type ColumnDef } from '../hooks/useColumnWidths';
@@ -25,6 +26,8 @@ interface FastenersViewProps {
   fastenerConfig: FastenerConfig;
   buyers: Buyer[];
   categories: Category[];
+  sortMode: SortMode;
+  onChangeSortMode: (mode: SortMode) => void;
   onChangeScopeMode: (mode: FastenerScopeMode) => void;
   onRemoveKeyword: (kw: string) => void;
   onOpenFilterModal: () => void;
@@ -37,12 +40,19 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
   fastenerConfig,
   buyers,
   categories,
+  sortMode,
+  onChangeSortMode,
   onChangeScopeMode,
   onRemoveKeyword,
   onOpenFilterModal,
   onExportFastenersPdf,
   onAssignAllToBeistellteile,
 }) => {
+  const toggleSort = (asc: SortMode, desc: SortMode, defaultDir: 'asc' | 'desc' = 'asc') => {
+    if (sortMode === asc) onChangeSortMode(desc);
+    else if (sortMode === desc) onChangeSortMode(asc);
+    else onChangeSortMode(defaultDir === 'asc' ? asc : desc);
+  };
   const defaultFastenerBuyer =
     buyers.find((b) => b.name.toLowerCase().includes('zwischen'))?.id ?? buyers[0]?.id ?? '';
   const defaultFastenerCat =
@@ -284,19 +294,59 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
               </colgroup>
               <thead>
                 <tr>
-                  <ResizableTh colId="pos" width={getWidth('pos')} onStartResize={startResize} onResetColumn={resetColumn}>
+                  <ResizableTh
+                    colId="pos"
+                    width={getWidth('pos')}
+                    onStartResize={startResize}
+                    onResetColumn={resetColumn}
+                    sortActive={sortMode === 'numbering' || sortMode === 'numbering_desc'}
+                    sortDirection={sortMode === 'numbering_desc' ? 'desc' : 'asc'}
+                    onSort={() => toggleSort('numbering', 'numbering_desc')}
+                  >
                     Pos.
                   </ResizableTh>
-                  <ResizableTh colId="bn" width={getWidth('bn')} onStartResize={startResize} onResetColumn={resetColumn}>
+                  <ResizableTh
+                    colId="bn"
+                    width={getWidth('bn')}
+                    onStartResize={startResize}
+                    onResetColumn={resetColumn}
+                    sortActive={sortMode === 'partnumber_asc' || sortMode === 'partnumber_desc'}
+                    sortDirection={sortMode === 'partnumber_desc' ? 'desc' : 'asc'}
+                    onSort={() => toggleSort('partnumber_asc', 'partnumber_desc')}
+                  >
                     Bauteilnummer
                   </ResizableTh>
-                  <ResizableTh colId="bez1" width={getWidth('bez1')} onStartResize={startResize} onResetColumn={resetColumn}>
+                  <ResizableTh
+                    colId="bez1"
+                    width={getWidth('bez1')}
+                    onStartResize={startResize}
+                    onResetColumn={resetColumn}
+                    sortActive={sortMode === 'alpha_asc' || sortMode === 'alpha_desc'}
+                    sortDirection={sortMode === 'alpha_desc' ? 'desc' : 'asc'}
+                    onSort={() => toggleSort('alpha_asc', 'alpha_desc')}
+                  >
                     Bezeichnung 1
                   </ResizableTh>
-                  <ResizableTh colId="bez2" width={getWidth('bez2')} onStartResize={startResize} onResetColumn={resetColumn}>
+                  <ResizableTh
+                    colId="bez2"
+                    width={getWidth('bez2')}
+                    onStartResize={startResize}
+                    onResetColumn={resetColumn}
+                    sortActive={sortMode === 'bez2_asc' || sortMode === 'bez2_desc'}
+                    sortDirection={sortMode === 'bez2_desc' ? 'desc' : 'asc'}
+                    onSort={() => toggleSort('bez2_asc', 'bez2_desc')}
+                  >
                     Bezeichnung 2 / Maße
                   </ResizableTh>
-                  <ResizableTh colId="beschr" width={getWidth('beschr')} onStartResize={startResize} onResetColumn={resetColumn}>
+                  <ResizableTh
+                    colId="beschr"
+                    width={getWidth('beschr')}
+                    onStartResize={startResize}
+                    onResetColumn={resetColumn}
+                    sortActive={sortMode === 'beschr_asc' || sortMode === 'beschr_desc'}
+                    sortDirection={sortMode === 'beschr_desc' ? 'desc' : 'asc'}
+                    onSort={() => toggleSort('beschr_asc', 'beschr_desc')}
+                  >
                     Beschreibung / Norm
                   </ResizableTh>
                   <ResizableTh
@@ -305,6 +355,9 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
                     onStartResize={startResize}
                     onResetColumn={resetColumn}
                     className="num-col"
+                    sortActive={sortMode === 'qty_desc' || sortMode === 'qty_asc'}
+                    sortDirection={sortMode === 'qty_asc' ? 'asc' : 'desc'}
+                    onSort={() => toggleSort('qty_asc', 'qty_desc', 'desc')}
                   >
                     Gesamtmenge
                   </ResizableTh>

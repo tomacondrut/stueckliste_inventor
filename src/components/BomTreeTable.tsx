@@ -7,6 +7,7 @@ import {
   CornerDownRight,
   Layers,
   RotateCcw,
+  GitFork,
 } from 'lucide-react';
 import type { BeistellteilConfig, BomItem } from '../types/bom';
 import type { FlattenedTreeRow } from '../utils/bomParser';
@@ -16,6 +17,7 @@ import {
   getCategoryById,
   getItemBuyerId,
   getItemCategoryId,
+  isItemPhantomAssembly,
 } from '../utils/bomParser';
 import { useColumnWidths, type ColumnDef } from '../hooks/useColumnWidths';
 import { ResizableTh } from './ResizableTh';
@@ -27,6 +29,7 @@ interface BomTreeTableProps {
   beistellAssignScope: 'part' | 'position';
   onToggleExpand: (id: string) => void;
   onToggleBeistellteil: (item: BomItem) => void;
+  onTogglePhantomPart: (bauteilnummer: string) => void;
   onAssignBuyer: (item: BomItem, buyerId: string | null) => void;
   onAssignCategory: (item: BomItem, categoryId: string | null) => void;
   extraHeaders: string[];
@@ -39,6 +42,7 @@ interface BomRowProps {
   beistellAssignScope: 'part' | 'position';
   onToggleExpand: (id: string) => void;
   onToggleBeistellteil: (item: BomItem) => void;
+  onTogglePhantomPart: (bauteilnummer: string) => void;
   onAssignBuyer: (item: BomItem, buyerId: string | null) => void;
   onAssignCategory: (item: BomItem, categoryId: string | null) => void;
   extraHeaders: string[];
@@ -52,6 +56,7 @@ const BomRow = React.memo<BomRowProps>(
     beistellAssignScope,
     onToggleExpand,
     onToggleBeistellteil,
+    onTogglePhantomPart,
     onAssignBuyer,
     onAssignCategory,
     extraHeaders,
@@ -62,6 +67,8 @@ const BomRow = React.memo<BomRowProps>(
     const assignedBuyer = getBuyerById(beistellConfig, assignedBuyerId);
     const assignedCategoryId = row.isBeistellteil ? getItemCategoryId(item, beistellConfig) : null;
     const assignedCategory = getCategoryById(beistellConfig, assignedCategoryId);
+    const isPhantom =
+      row.isBeistellteil && row.hasVisibleChildren && isItemPhantomAssembly(item, beistellConfig);
 
     const rowClasses = [
       item.depth === 1 ? 'row-depth-1' : '',
@@ -195,6 +202,19 @@ const BomRow = React.memo<BomRowProps>(
                   {occurrenceCount}×
                 </span>
               )}
+              {row.isBeistellteil && row.hasVisibleChildren && item.bauteilnummer && (
+                <div>
+                  <button
+                    type="button"
+                    className={`phantom-toggle-btn ${isPhantom ? 'active' : ''}`}
+                    onClick={() => onTogglePhantomPart(item.bauteilnummer)}
+                    title="Phantombaugruppe für Lieferabstimmung: Statt dieser Baugruppe kommen ihre Bauteile/Schweißbaugruppen auf die Lieferantenliste."
+                  >
+                    <GitFork size={10} />
+                    {isPhantom ? 'Phantom ✓' : 'Phantom'}
+                  </button>
+                </div>
+              )}
             </>
           )}
         </td>
@@ -256,6 +276,7 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
   beistellAssignScope,
   onToggleExpand,
   onToggleBeistellteil,
+  onTogglePhantomPart,
   onAssignBuyer,
   onAssignCategory,
   extraHeaders,
@@ -417,6 +438,7 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
                 beistellAssignScope={beistellAssignScope}
                 onToggleExpand={onToggleExpand}
                 onToggleBeistellteil={onToggleBeistellteil}
+                onTogglePhantomPart={onTogglePhantomPart}
                 onAssignBuyer={onAssignBuyer}
                 onAssignCategory={onAssignCategory}
                 extraHeaders={extraHeaders}

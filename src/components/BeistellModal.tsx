@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { PackageCheck, Search, X, CheckSquare, Square, Layers, Users, Tags } from 'lucide-react';
+import { PackageCheck, Search, X, CheckSquare, Square, Layers, Users, Tags, GitFork } from 'lucide-react';
 import type { BeistellteilConfig, BomItem, ParsedBom } from '../types/bom';
 import {
+  UNASSIGNED_BUYER_ID,
   formatQty,
   getBeistellteilAncestor,
   getBeistellteilNote,
@@ -9,6 +10,8 @@ import {
   getItemCategoryId,
   isEffectiveBeistellteil,
   isItemBeistellteil,
+  isItemPhantomAssembly,
+  matchesBuyerFilter,
 } from '../utils/bomParser';
 
 interface BeistellModalProps {
@@ -31,6 +34,7 @@ interface BeistellModalProps {
   ) => void;
   onAssignBuyer: (key: string, buyerId: string | null) => void;
   onAssignCategory: (key: string, categoryId: string | null) => void;
+  onTogglePhantomPart: (bauteilnummer: string) => void;
   onUpdateNote: (key: string, note: string) => void;
   onOpenBuyerManager: () => void;
   onOpenCategoryManager: () => void;
@@ -49,6 +53,8 @@ interface PartRow {
   effectiveTotalAnzahl: number;
   subsumedTotalAnzahl: number;
   isDoc: boolean;
+  isAssembly: boolean;
+  isPhantom: boolean;
   allSelected: boolean;
   someSelected: boolean;
 }
@@ -63,6 +69,7 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
   onBatchSetPositions,
   onAssignBuyer,
   onAssignCategory,
+  onTogglePhantomPart,
   onUpdateNote,
   onOpenBuyerManager,
   onOpenCategoryManager,
@@ -72,6 +79,8 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [scope, setScope] = useState<'by_part' | 'by_position'>('by_part');
   const [onlySelectedTab, setOnlySelectedTab] = useState(false);
+  const [buyerFilter, setBuyerFilter] = useState<string>('');
+  const [onlyAssemblies, setOnlyAssemblies] = useState(false);
   const [batchBuyerId, setBatchBuyerId] = useState<string>('');
   const [batchCategoryId, setBatchCategoryId] = useState<string>('');
 
@@ -84,10 +93,16 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
     const map = new Map<string, PartRow>();
     for (const item of visibleBomItems) {
       if (!item.bauteilnummer) continue;
+      if (item.totalAnzahl <= 0) continue;
       const covered = getBeistellteilAncestor(item, bom, beistellConfig, includeDoc) !== null;
+      const hasVisibleChildren = item.childrenIds.some((cid) => {
+        const c = bom.byId[cid];
+        return c && (includeDoc || !c.isDoc);
+      });
       const existing = map.get(item.bauteilnummer);
       if (existing) {
         existing.occurrences.push(item);
+        if (hasVisibleChildren) existing.isAssembly = true;
         if (covered) {
           existing.subsumedOccurrencesCount += 1;
           existing.subsumedTotalAnzahl =
@@ -109,6 +124,8 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
           effectiveTotalAnzahl: covered ? 0 : item.totalAnzahl,
           subsumedTotalAnzahl: covered ? item.totalAnzahl : 0,
           isDoc: item.isDoc,
+          isAssembly: hasVisibleChildren,
+          isPhantom: isItemPhantomAssembly(item, beistellConfig),
           allSelected: false,
           someSelected: false,
         });
@@ -132,6 +149,13 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
       row.someSelected = effectiveSelectedCount > 0 || directSelectedCount > 0;
 
       if (onlySelectedTab && effectiveSelectedCount === 0) continue;
+      if (onlyAssemblies && !row.isAssembly) continue;
+
+      if (buyerFilter) {
+        if (!row.someSelected) continue;
+        const bId = beistellConfig.buyerAssignments[row.bauteilnummer] ?? null;
+        if (!matchesBuyerFilter(bId, [buyerFilter])) continue;
+      }
 
       if (tokens.length > 0) {
         const hay =
@@ -150,25 +174,57 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
     });
 
     return result;
-  }, [visibleBomItems, bom, beistellConfig, includeDoc, searchQuery, onlySelectedTab]);
+  }, [
+    visibleBomItems,
+    bom,
+    beistellConfig,
+    includeDoc,
+    searchQuery,
+    onlySelectedTab,
+    buyerFilter,
+    onlyAssemblies,
+  ]);
 
   const positionRows: BomItem[] = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
 
     return visibleBomItems.filter((item) => {
+      if (item.totalAnzahl <= 0) return false;
       if (onlySelectedTab && !isEffectiveBeistellteil(item, bom, beistellConfig, includeDoc)) {
         return false;
+      }
+      if (onlyAssemblies) {
+        const hasVis = item.childrenIds.some((cid) => {
+          const c = bom.byId[cid];
+          return c && (includeDoc || !c.isDoc);
+        });
+        if (!hasVis) return false;
+      }
+      if (buyerFilter) {
+        if (!isItemBeistellteil(item, beistellConfig)) return false;
+        const bId = getItemBuyerId(item, beistellConfig);
+        if (!matchesBuyerFilter(bId, [buyerFilter])) return false;
       }
       if (tokens.length > 0 && !tokens.every((t) => item.searchText.includes(t))) return false;
       return true;
     });
-  }, [visibleBomItems, bom, beistellConfig, includeDoc, searchQuery, onlySelectedTab]);
+  }, [
+    visibleBomItems,
+    bom,
+    beistellConfig,
+    includeDoc,
+    searchQuery,
+    onlySelectedTab,
+    buyerFilter,
+    onlyAssemblies,
+  ]);
 
   const totalSelectedPositions = useMemo(
     () =>
-      visibleBomItems.filter((i) => isEffectiveBeistellteil(i, bom, beistellConfig, includeDoc))
-        .length,
+      visibleBomItems.filter(
+        (i) => i.totalAnzahl > 0 && isEffectiveBeistellteil(i, bom, beistellConfig, includeDoc)
+      ).length,
     [visibleBomItems, bom, beistellConfig, includeDoc]
   );
 
@@ -235,6 +291,34 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
               <option value="by_part">Nach Bauteilnummer (alle Vorkommen)</option>
               <option value="by_position">Nach Einzelposition (Objekt-Nr.)</option>
             </select>
+
+            <select
+              className="select-input"
+              value={buyerFilter}
+              onChange={(e) => setBuyerFilter(e.target.value)}
+              title="Nach Lieferant / Einkäufer filtern"
+            >
+              <option value="">Alle Lieferanten</option>
+              {beistellConfig.buyers.map((b) => (
+                <option key={b.id} value={b.id}>
+                  Lieferant: {b.name}
+                </option>
+              ))}
+              <option value={UNASSIGNED_BUYER_ID}>Lieferant: Nicht zugewiesen</option>
+            </select>
+
+            <label
+              className={`checkbox-pill ${onlyAssemblies ? 'checked' : ''}`}
+              style={{ padding: '5px 9px', fontSize: 12 }}
+              title="Nur Baugruppen mit Unterpositionen anzeigen (ideal zum Definieren von Phantombaugruppen)"
+            >
+              <input
+                type="checkbox"
+                checked={onlyAssemblies}
+                onChange={(e) => setOnlyAssemblies(e.target.checked)}
+              />
+              <span>Nur Baugruppen</span>
+            </label>
 
             <div className="view-tabs" style={{ padding: 2 }}>
               <button
@@ -392,7 +476,7 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
                         {[row.bezeichnung2, row.beschreibung].filter(Boolean).join(' · ')}
                       </div>
                       {row.someSelected && (
-                        <div style={{ marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <div style={{ marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                           <select
                             className="buyer-select"
                             value={beistellConfig.buyerAssignments[row.bauteilnummer] || ''}
@@ -423,10 +507,22 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
                               </option>
                             ))}
                           </select>
+                          {row.isAssembly && (
+                            <button
+                              type="button"
+                              className={`phantom-toggle-btn ${row.isPhantom ? 'active' : ''}`}
+                              style={{ marginTop: 0 }}
+                              onClick={() => onTogglePhantomPart(row.bauteilnummer)}
+                              title="Als Phantombaugruppe markieren: Für die Lieferabstimmung werden statt dieser Baugruppe ihre enthaltenen Bauteile/Schweißbaugruppen aufsummiert."
+                            >
+                              <GitFork size={11} />
+                              {row.isPhantom ? 'Phantombaugruppe ✓' : 'Als Phantom'}
+                            </button>
+                          )}
                           <input
                             type="text"
                             className="text-input"
-                            style={{ flex: 1, minWidth: 150, padding: '4px 8px', fontSize: 12 }}
+                            style={{ flex: 1, minWidth: 140, padding: '4px 8px', fontSize: 12 }}
                             placeholder="Optionaler Hinweis..."
                             value={beistellConfig.notes[row.bauteilnummer] || ''}
                             onChange={(e) => onUpdateNote(row.bauteilnummer, e.target.value)}

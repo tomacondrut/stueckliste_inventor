@@ -732,6 +732,66 @@ textarea {
   position: relative;
 }
 
+.sortable-th {
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.sortable-th:hover {
+  background: #e6f0f0 !important;
+  color: var(--stag-anthrazit);
+}
+
+.sortable-th.sort-active {
+  color: var(--stag-petrol-dark);
+  background: var(--stag-petrol-soft) !important;
+}
+
+.sort-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  opacity: 0.35;
+  transition: opacity 0.12s ease;
+}
+
+.sortable-th:hover .sort-icon {
+  opacity: 0.8;
+}
+
+.sortable-th.sort-active .sort-icon {
+  opacity: 1;
+  color: var(--stag-petrol);
+}
+
+.phantom-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  border: 1px dashed #7c3aed;
+  background: #ffffff;
+  color: #6d28d9;
+  cursor: pointer;
+  transition: all 0.14s ease;
+  white-space: nowrap;
+}
+
+.phantom-toggle-btn:hover {
+  background: #f5f3ff;
+}
+
+.phantom-toggle-btn.active {
+  border-style: solid;
+  background: #7c3aed;
+  border-color: #6d28d9;
+  color: #ffffff;
+}
+
 .th-content {
   overflow: hidden;
   text-overflow: ellipsis;

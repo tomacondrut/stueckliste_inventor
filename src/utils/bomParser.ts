@@ -89,6 +89,7 @@ export function createEmptyBeistellConfig(): BeistellteilConfig {
     buyerAssignments: {},
     categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
     categoryAssignments: {},
+    phantomPartNumbers: [],
   };
 }
 
@@ -117,7 +118,12 @@ export function normalizeBeistellConfig(
       raw.categoryAssignments && typeof raw.categoryAssignments === 'object'
         ? raw.categoryAssignments
         : {},
+    phantomPartNumbers: Array.isArray(raw.phantomPartNumbers) ? raw.phantomPartNumbers : [],
   };
+}
+
+export function isItemPhantomAssembly(item: BomItem, config: BeistellteilConfig): boolean {
+  return Boolean(item.bauteilnummer && config.phantomPartNumbers.includes(item.bauteilnummer));
 }
 
 export function getItemBuyerId(item: BomItem, config: BeistellteilConfig): string | null {
@@ -481,19 +487,46 @@ export function isItemBeistellteil(item: BomItem, config: BeistellteilConfig): b
 
 /**
  * Returns the outermost ancestor assembly that is itself marked as a Beistellteil.
- * If non-null, `item` is already delivered as part of that complete assembly and must NOT be double-counted.
+ * When `respectPhantoms` is true, ancestors marked as Phantom assemblies are transparent
+ * (skipped) so their contained parts & weldments are NOT sealed/covered.
  */
 export function getBeistellteilAncestor(
   item: BomItem,
   bom: ParsedBom,
   config: BeistellteilConfig,
-  includeDoc: boolean
+  includeDoc: boolean,
+  respectPhantoms = false
 ): BomItem | null {
   for (const ancId of item.ancestorPathIds) {
     const anc = bom.byId[ancId];
     if (!anc) continue;
     if (!includeDoc && anc.isDoc) continue;
     if (isItemBeistellteil(anc, config)) {
+      if (respectPhantoms && isItemPhantomAssembly(anc, config)) {
+        continue;
+      }
+      return anc;
+    }
+  }
+  return null;
+}
+
+/**
+ * Returns the nearest Phantom Beistellteil ancestor (walking from parent upward),
+ * used in Lieferabstimmung so children inside a Phantom Beistell-BG inherit its
+ * Beistellteil status and buyer/category if not explicitly set on the child itself.
+ */
+export function getNearestPhantomBeistellAncestor(
+  item: BomItem,
+  bom: ParsedBom,
+  config: BeistellteilConfig,
+  includeDoc: boolean
+): BomItem | null {
+  for (let i = item.ancestorPathIds.length - 1; i >= 0; i--) {
+    const anc = bom.byId[item.ancestorPathIds[i]];
+    if (!anc) continue;
+    if (!includeDoc && anc.isDoc) continue;
+    if (isItemBeistellteil(anc, config) && isItemPhantomAssembly(anc, config)) {
       return anc;
     }
   }
@@ -531,7 +564,8 @@ export function evaluateFilterVisibility(
   savedFilters: SavedFilter[],
   quickSearch: string,
   onlyBeistellteile: boolean,
-  beistellConfig: BeistellteilConfig
+  beistellConfig: BeistellteilConfig,
+  bomBuyerFilter: string | null = null
 ): {
   visibleIds: Set<string>;
   contextOnlyIds: Set<string>;
@@ -578,6 +612,12 @@ export function evaluateFilterVisibility(
       return false;
     }
 
+    if (bomBuyerFilter !== null) {
+      if (!isItemBeistellteil(item, beistellConfig)) return false;
+      const bId = getItemBuyerId(item, beistellConfig);
+      if (!matchesBuyerFilter(bId, [bomBuyerFilter])) return false;
+    }
+
     if (quickTokens.length > 0) {
       for (const tok of quickTokens) {
         if (!item.searchText.includes(tok)) return false;
@@ -611,7 +651,10 @@ export function evaluateFilterVisibility(
 
   const directMatches = new Set<string>();
   const hasNarrowingFilter =
-    includeFilters.length > 0 || quickTokens.length > 0 || onlyBeistellteile;
+    includeFilters.length > 0 ||
+    quickTokens.length > 0 ||
+    onlyBeistellteile ||
+    bomBuyerFilter !== null;
 
   for (const item of bom.items) {
     if (hardHidden.has(item.id)) continue;
@@ -806,8 +849,103 @@ export function buildFlattenedTree(
   return rows;
 }
 
+interface SortableRecord {
+  pathSegments: number[];
+  bauteilnummer: string;
+  bezeichnung1: string;
+  bezeichnung2: string;
+  beschreibung: string;
+  totalAnzahl: number;
+  anzahlPerAssembly?: number;
+  buyerName: string;
+  categoryName: string;
+}
+
+function compareSortableRecords(
+  a: SortableRecord,
+  b: SortableRecord,
+  sortMode: SortMode
+): number {
+  const cmpStr = (s1: string, s2: string) =>
+    s1.localeCompare(s2, 'de', { numeric: true, sensitivity: 'base' });
+
+  const cmpEmptyLast = (s1: string, s2: string, dir: 1 | -1) => {
+    const e1 = !s1;
+    const e2 = !s2;
+    if (e1 && !e2) return 1;
+    if (!e1 && e2) return -1;
+    return cmpStr(s1, s2) * dir;
+  };
+
+  let primary = 0;
+  switch (sortMode) {
+    case 'numbering':
+      primary = comparePathSegments(a.pathSegments, b.pathSegments);
+      break;
+    case 'numbering_desc':
+      primary = comparePathSegments(b.pathSegments, a.pathSegments);
+      break;
+    case 'alpha_asc':
+      primary = cmpStr(a.bezeichnung1, b.bezeichnung1) || cmpStr(a.bezeichnung2, b.bezeichnung2);
+      break;
+    case 'alpha_desc':
+      primary = cmpStr(b.bezeichnung1, a.bezeichnung1) || cmpStr(b.bezeichnung2, a.bezeichnung2);
+      break;
+    case 'bez2_asc':
+      primary = cmpEmptyLast(a.bezeichnung2, b.bezeichnung2, 1);
+      break;
+    case 'bez2_desc':
+      primary = cmpEmptyLast(a.bezeichnung2, b.bezeichnung2, -1);
+      break;
+    case 'beschr_asc':
+      primary = cmpEmptyLast(a.beschreibung, b.beschreibung, 1);
+      break;
+    case 'beschr_desc':
+      primary = cmpEmptyLast(a.beschreibung, b.beschreibung, -1);
+      break;
+    case 'buyer_asc':
+      primary = cmpEmptyLast(a.buyerName, b.buyerName, 1);
+      break;
+    case 'buyer_desc':
+      primary = cmpEmptyLast(a.buyerName, b.buyerName, -1);
+      break;
+    case 'category_asc':
+      primary = cmpEmptyLast(a.categoryName, b.categoryName, 1);
+      break;
+    case 'category_desc':
+      primary = cmpEmptyLast(a.categoryName, b.categoryName, -1);
+      break;
+    case 'qty_desc':
+      primary = b.totalAnzahl - a.totalAnzahl;
+      break;
+    case 'qty_asc':
+      primary = a.totalAnzahl - b.totalAnzahl;
+      break;
+    case 'qty_bg_desc':
+      primary = (b.anzahlPerAssembly ?? b.totalAnzahl) - (a.anzahlPerAssembly ?? a.totalAnzahl);
+      break;
+    case 'qty_bg_asc':
+      primary = (a.anzahlPerAssembly ?? a.totalAnzahl) - (b.anzahlPerAssembly ?? b.totalAnzahl);
+      break;
+    case 'partnumber_asc':
+      primary = cmpEmptyLast(a.bauteilnummer, b.bauteilnummer, 1);
+      break;
+    case 'partnumber_desc':
+      primary = cmpEmptyLast(a.bauteilnummer, b.bauteilnummer, -1);
+      break;
+  }
+
+  if (primary !== 0) return primary;
+  const tie1 = cmpStr(a.bezeichnung1, b.bezeichnung1);
+  if (tie1 !== 0) return tie1;
+  const tie2 = cmpStr(a.bauteilnummer, b.bauteilnummer);
+  if (tie2 !== 0) return tie2;
+  return comparePathSegments(a.pathSegments, b.pathSegments);
+}
+
 /**
  * Computes aggregated Beistellteile across all assemblies.
+ * Items with totalAnzahl <= 0 (e.g. suppressed Inventor BOM occurrences) are skipped.
  * Items located inside a parent assembly that is itself a Beistellteil are NOT added to totalAnzahl
  * (they are tracked in `subsumedUsages` for transparency so nothing is double-counted).
  */
@@ -828,7 +966,9 @@ export function buildAggregatedBeistellteile(
   // First pass: collect effective (counted) Beistellteile and record any subsumed occurrences
   for (const item of bom.items) {
     if (!includeDoc && item.isDoc) continue;
-    const coveringAncestor = getBeistellteilAncestor(item, bom, beistellConfig, includeDoc);
+    if (item.totalAnzahl <= 0) continue;
+
+    const coveringAncestor = getBeistellteilAncestor(item, bom, beistellConfig, includeDoc, false);
     const key = getPartGroupKey(item);
 
     if (coveringAncestor !== null) {
@@ -857,6 +997,7 @@ export function buildAggregatedBeistellteile(
       const c = bom.byId[cid];
       return c && (includeDoc || !c.isDoc);
     });
+    const isPhantom = hasVisibleChildren && isItemPhantomAssembly(item, beistellConfig);
 
     const usage = {
       item,
@@ -876,6 +1017,7 @@ export function buildAggregatedBeistellteile(
       existing.occurrencesCount += 1;
       existing.usages.push(usage);
       if (hasVisibleChildren) existing.isAssembly = true;
+      if (isPhantom) existing.isPhantom = true;
       if (!existing.note) {
         existing.note = getBeistellteilNote(item, beistellConfig);
       }
@@ -894,6 +1036,7 @@ export function buildAggregatedBeistellteile(
         beschreibung: item.beschreibung,
         isDoc: item.isDoc,
         isAssembly: hasVisibleChildren,
+        isPhantom,
         totalAnzahl: item.totalAnzahl,
         occurrencesCount: 1,
         note: getBeistellteilNote(item, beistellConfig),
@@ -917,7 +1060,7 @@ export function buildAggregatedBeistellteile(
     }
   }
 
-  const list = Array.from(map.values());
+  const list = Array.from(map.values()).filter((a) => a.totalAnzahl > 0);
   // Sort usages inside each aggregated part by Objekt path first
   for (const agg of list) {
     agg.usages.sort((u1, u2) =>
@@ -925,55 +1068,31 @@ export function buildAggregatedBeistellteile(
     );
   }
 
-  list.sort((a, b) => {
-    if (sortMode === 'category_asc') {
-      const catA = getCategoryById(beistellConfig, a.categoryId);
-      const catB = getCategoryById(beistellConfig, b.categoryId);
-      if (catA && !catB) return -1;
-      if (!catA && catB) return 1;
-      if (catA && catB) {
-        const cmpCat = catA.name.localeCompare(catB.name, 'de', {
-          numeric: true,
-          sensitivity: 'base',
-        });
-        if (cmpCat !== 0) return cmpCat;
-      }
-      const cmpBez = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
-        numeric: true,
-        sensitivity: 'base',
-      });
-      if (cmpBez !== 0) return cmpBez;
-    } else if (sortMode === 'qty_desc' || sortMode === 'qty_asc') {
-      const dir = sortMode === 'qty_desc' ? -1 : 1;
-      if (a.totalAnzahl !== b.totalAnzahl) return (a.totalAnzahl - b.totalAnzahl) * dir;
-      const cmpBez = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
-        numeric: true,
-        sensitivity: 'base',
-      });
-      if (cmpBez !== 0) return cmpBez;
-    } else if (sortMode === 'alpha_asc' || sortMode === 'alpha_desc') {
-      const dir = sortMode === 'alpha_asc' ? 1 : -1;
-      const cmp1 = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
-        numeric: true,
-        sensitivity: 'base',
-      });
-      if (cmp1 !== 0) return cmp1 * dir;
-      const cmp2 = a.bezeichnung2.localeCompare(b.bezeichnung2, 'de', {
-        numeric: true,
-        sensitivity: 'base',
-      });
-      if (cmp2 !== 0) return cmp2 * dir;
-    } else if (sortMode === 'numbering') {
-      const segA = a.usages[0]?.item.pathSegments ?? [];
-      const segB = b.usages[0]?.item.pathSegments ?? [];
-      const cmpSeg = comparePathSegments(segA, segB);
-      if (cmpSeg !== 0) return cmpSeg;
-    }
-    return a.bauteilnummer.localeCompare(b.bauteilnummer, 'de', {
-      numeric: true,
-      sensitivity: 'base',
-    });
-  });
+  list.sort((a, b) =>
+    compareSortableRecords(
+      {
+        pathSegments: a.usages[0]?.item.pathSegments ?? [],
+        bauteilnummer: a.bauteilnummer,
+        bezeichnung1: a.bezeichnung1,
+        bezeichnung2: a.bezeichnung2,
+        beschreibung: a.beschreibung,
+        totalAnzahl: a.totalAnzahl,
+        buyerName: getBuyerById(beistellConfig, a.buyerId)?.name ?? '',
+        categoryName: getCategoryById(beistellConfig, a.categoryId)?.name ?? '',
+      },
+      {
+        pathSegments: b.usages[0]?.item.pathSegments ?? [],
+        bauteilnummer: b.bauteilnummer,
+        bezeichnung1: b.bezeichnung1,
+        bezeichnung2: b.bezeichnung2,
+        beschreibung: b.beschreibung,
+        totalAnzahl: b.totalAnzahl,
+        buyerName: getBuyerById(beistellConfig, b.buyerId)?.name ?? '',
+        categoryName: getCategoryById(beistellConfig, b.categoryId)?.name ?? '',
+      },
+      sortMode
+    )
+  );
 
   return list;
 }
@@ -1006,6 +1125,7 @@ export function buildBeistellteileByAssembly(
   >();
 
   for (const item of bom.items) {
+    if (item.totalAnzahl <= 0) continue;
     if (!isEffectiveBeistellteil(item, bom, beistellConfig, includeDoc)) continue;
 
     const buyerId = getItemBuyerId(item, beistellConfig);
@@ -1018,6 +1138,7 @@ export function buildBeistellteileByAssembly(
       const c = bom.byId[cid];
       return c && (includeDoc || !c.isDoc);
     });
+    const isPhantom = hasVisibleChildren && isItemPhantomAssembly(item, beistellConfig);
 
     // Determine grouping assembly based on summaryLevel
     let groupAsm: BomItem;
@@ -1073,6 +1194,7 @@ export function buildBeistellteileByAssembly(
         item,
         sourceItems: [item],
         isCompleteAssembly: hasVisibleChildren,
+        isPhantom,
         directParentLabel: directParent ? formatShortItemLabel(directParent) : 'Hauptebene',
         relativePath: relativePathSingle,
         anzahlPerAssembly: qtyPerOneGroupAsm,
@@ -1090,6 +1212,7 @@ export function buildBeistellteileByAssembly(
         existing.anzahlPerAssembly = roundQty(existing.anzahlPerAssembly + qtyPerOneGroupAsm);
         existing.totalAnzahl = roundQty(existing.totalAnzahl + item.totalAnzahl);
         if (hasVisibleChildren) existing.isCompleteAssembly = true;
+        if (isPhantom) existing.isPhantom = true;
         if (!existing.note) existing.note = getBeistellteilNote(item, beistellConfig);
         if (!existing.buyerId && buyerId) existing.buyerId = buyerId;
         if (!existing.categoryId && categoryId) existing.categoryId = categoryId;
@@ -1099,6 +1222,7 @@ export function buildBeistellteileByAssembly(
           item,
           sourceItems: [item],
           isCompleteAssembly: hasVisibleChildren,
+          isPhantom,
           directParentLabel: directParent ? formatShortItemLabel(directParent) : 'Hauptebene',
           relativePath: relativePathSingle,
           anzahlPerAssembly: qtyPerOneGroupAsm,
@@ -1134,53 +1258,33 @@ export function buildBeistellteileByAssembly(
     }
 
     const uniq = new Set(g.entries.map((e) => getPartGroupKey(e.item)));
-    g.entries.sort((a, b) => {
-      if (sortMode === 'category_asc') {
-        const catA = getCategoryById(beistellConfig, a.categoryId);
-        const catB = getCategoryById(beistellConfig, b.categoryId);
-        if (catA && !catB) return -1;
-        if (!catA && catB) return 1;
-        if (catA && catB) {
-          const cmpCat = catA.name.localeCompare(catB.name, 'de', {
-            numeric: true,
-            sensitivity: 'base',
-          });
-          if (cmpCat !== 0) return cmpCat;
-        }
-        const cmpBez = a.item.bezeichnung1.localeCompare(b.item.bezeichnung1, 'de', {
-          numeric: true,
-          sensitivity: 'base',
-        });
-        if (cmpBez !== 0) return cmpBez;
-      } else if (sortMode === 'qty_desc' || sortMode === 'qty_asc') {
-        const dir = sortMode === 'qty_desc' ? -1 : 1;
-        if (a.totalAnzahl !== b.totalAnzahl) return (a.totalAnzahl - b.totalAnzahl) * dir;
-        const cmpBez = a.item.bezeichnung1.localeCompare(b.item.bezeichnung1, 'de', {
-          numeric: true,
-          sensitivity: 'base',
-        });
-        if (cmpBez !== 0) return cmpBez;
-      } else if (sortMode === 'alpha_asc' || sortMode === 'alpha_desc') {
-        const dir = sortMode === 'alpha_asc' ? 1 : -1;
-        const cmp1 = a.item.bezeichnung1.localeCompare(b.item.bezeichnung1, 'de', {
-          numeric: true,
-          sensitivity: 'base',
-        });
-        if (cmp1 !== 0) return cmp1 * dir;
-        const cmp2 = a.item.bezeichnung2.localeCompare(b.item.bezeichnung2, 'de', {
-          numeric: true,
-          sensitivity: 'base',
-        });
-        if (cmp2 !== 0) return cmp2 * dir;
-      } else if (sortMode === 'partnumber_asc') {
-        const cmp = a.item.bauteilnummer.localeCompare(b.item.bauteilnummer, 'de', {
-          numeric: true,
-          sensitivity: 'base',
-        });
-        if (cmp !== 0) return cmp;
-      }
-      return comparePathSegments(a.item.pathSegments, b.item.pathSegments);
-    });
+    g.entries.sort((a, b) =>
+      compareSortableRecords(
+        {
+          pathSegments: a.item.pathSegments,
+          bauteilnummer: a.item.bauteilnummer,
+          bezeichnung1: a.item.bezeichnung1,
+          bezeichnung2: a.item.bezeichnung2,
+          beschreibung: a.item.beschreibung,
+          totalAnzahl: a.totalAnzahl,
+          anzahlPerAssembly: a.anzahlPerAssembly,
+          buyerName: getBuyerById(beistellConfig, a.buyerId)?.name ?? '',
+          categoryName: getCategoryById(beistellConfig, a.categoryId)?.name ?? '',
+        },
+        {
+          pathSegments: b.item.pathSegments,
+          bauteilnummer: b.item.bauteilnummer,
+          bezeichnung1: b.item.bezeichnung1,
+          bezeichnung2: b.item.bezeichnung2,
+          beschreibung: b.item.beschreibung,
+          totalAnzahl: b.totalAnzahl,
+          anzahlPerAssembly: b.anzahlPerAssembly,
+          buyerName: getBuyerById(beistellConfig, b.buyerId)?.name ?? '',
+          categoryName: getCategoryById(beistellConfig, b.categoryId)?.name ?? '',
+        },
+        sortMode
+      )
+    );
 
     groups.push({
       assemblyItem: g.assemblyItem,
@@ -1229,39 +1333,48 @@ export function buildLieferabstimmungGroups(
 
   for (const item of bom.items) {
     if (!includeDoc && item.isDoc) continue;
+    if (item.totalAnzahl <= 0) continue;
 
     const hasVisibleChildren = item.childrenIds.some((cid) => {
       const c = bom.byId[cid];
       return c && (includeDoc || !c.isDoc);
     });
 
+    const isPhantom = hasVisibleChildren && isItemPhantomAssembly(item, beistellConfig);
     const directlyMarked = isItemBeistellteil(item, beistellConfig);
-    const coveringAncestor = getBeistellteilAncestor(item, bom, beistellConfig, includeDoc);
+    // Look through Phantom ancestors; stop at any non-phantom complete Beistell-BG!
+    const sealingAncestor = getBeistellteilAncestor(item, bom, beistellConfig, includeDoc, true);
+    const phantomAncestor = getNearestPhantomBeistellAncestor(
+      item,
+      bom,
+      beistellConfig,
+      includeDoc
+    );
 
     if (explodeAssemblies) {
-      // Optional exploded mode: skip assembly nodes, include leaf parts directly marked or inside Beistell-BG
+      // Optional full-explosion mode: skip ALL assembly nodes, include leaf parts directly marked or inside any Beistell-BG
       if (hasVisibleChildren) continue;
-      if (!directlyMarked && coveringAncestor === null) continue;
+      if (!directlyMarked && sealingAncestor === null && phantomAncestor === null) continue;
     } else {
-      // Standard mode: NEVER list sub-parts or screws inside a complete Beistell-Baugruppe!
-      // Only include effective Beistellteile (complete Beistell-Baugruppen as 1 unit + standalone parts outside them).
-      if (coveringAncestor !== null) continue;
-      if (!directlyMarked) continue;
+      // Standard mode:
+      // 1. Phantom assemblies themselves are NOT listed — instead their contained parts & weldments appear!
+      if (isPhantom) continue;
+      // 2. Anything inside a NON-phantom complete Beistell-BG (e.g. Schauklappe) is NOT listed!
+      if (sealingAncestor !== null) continue;
+      // 3. Include if directly marked as Beistellteil OR inherited from a Phantom Beistell-BG!
+      if (!directlyMarked && phantomAncestor === null) continue;
     }
 
-    // Resolve effective buyer & category (leaf overrides parent Beistell-BG when exploded)
+    // Resolve effective buyer & category (item overrides Phantom / exploded parent BG)
+    const inheritSource = explodeAssemblies ? (sealingAncestor ?? phantomAncestor) : phantomAncestor;
     const buyerId =
       getItemBuyerId(item, beistellConfig) ??
-      (explodeAssemblies && coveringAncestor
-        ? getItemBuyerId(coveringAncestor, beistellConfig)
-        : null);
+      (inheritSource ? getItemBuyerId(inheritSource, beistellConfig) : null);
     if (!matchesBuyerFilter(buyerId, selectedBuyerIds)) continue;
 
     const categoryId =
       getItemCategoryId(item, beistellConfig) ??
-      (explodeAssemblies && coveringAncestor
-        ? getItemCategoryId(coveringAncestor, beistellConfig)
-        : null);
+      (inheritSource ? getItemCategoryId(inheritSource, beistellConfig) : null);
     if (!matchesCategoryFilter(categoryId, selectedCategoryIds)) continue;
 
     const supplierKey = buyerId ?? UNASSIGNED_BUYER_ID;
@@ -1328,49 +1441,32 @@ export function buildLieferabstimmungGroups(
     }
 
     // Sort items within this supplier according to sortMode
-    items.sort((a, b) => {
-      if (sortMode === 'qty_desc' || sortMode === 'qty_asc') {
-        const dir = sortMode === 'qty_desc' ? -1 : 1;
-        if (a.totalAnzahl !== b.totalAnzahl) return (a.totalAnzahl - b.totalAnzahl) * dir;
-        const cmp = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
-          numeric: true,
-          sensitivity: 'base',
-        });
-        if (cmp !== 0) return cmp;
-      } else if (sortMode === 'alpha_asc' || sortMode === 'alpha_desc') {
-        const dir = sortMode === 'alpha_asc' ? 1 : -1;
-        const cmp1 = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
-          numeric: true,
-          sensitivity: 'base',
-        });
-        if (cmp1 !== 0) return cmp1 * dir;
-        const cmp2 = a.bezeichnung2.localeCompare(b.bezeichnung2, 'de', {
-          numeric: true,
-          sensitivity: 'base',
-        });
-        if (cmp2 !== 0) return cmp2 * dir;
-      } else if (sortMode === 'partnumber_asc') {
-        const cmp = a.bauteilnummer.localeCompare(b.bauteilnummer, 'de', {
-          numeric: true,
-          sensitivity: 'base',
-        });
-        if (cmp !== 0) return cmp;
-      } else {
-        // 'category_asc' or 'numbering': group cleanly by category, then alphabetically
-        const catOrdA = a.categoryId ? (categoryOrderMap.get(a.categoryId) ?? 999) : 1000;
-        const catOrdB = b.categoryId ? (categoryOrderMap.get(b.categoryId) ?? 999) : 1000;
-        if (catOrdA !== catOrdB) return catOrdA - catOrdB;
-        const cmp = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
-          numeric: true,
-          sensitivity: 'base',
-        });
-        if (cmp !== 0) return cmp;
-      }
-      return a.bauteilnummer.localeCompare(b.bauteilnummer, 'de', {
-        numeric: true,
-        sensitivity: 'base',
-      });
-    });
+    const effectiveSort: SortMode = sortMode === 'numbering' ? 'category_asc' : sortMode;
+    items.sort((a, b) =>
+      compareSortableRecords(
+        {
+          pathSegments: a.usages[0]?.item.pathSegments ?? [],
+          bauteilnummer: a.bauteilnummer,
+          bezeichnung1: a.bezeichnung1,
+          bezeichnung2: a.bezeichnung2,
+          beschreibung: a.beschreibung,
+          totalAnzahl: a.totalAnzahl,
+          buyerName: buyer?.name ?? '',
+          categoryName: getCategoryById(beistellConfig, a.categoryId)?.name ?? '',
+        },
+        {
+          pathSegments: b.usages[0]?.item.pathSegments ?? [],
+          bauteilnummer: b.bauteilnummer,
+          bezeichnung1: b.bezeichnung1,
+          bezeichnung2: b.bezeichnung2,
+          beschreibung: b.beschreibung,
+          totalAnzahl: b.totalAnzahl,
+          buyerName: buyer?.name ?? '',
+          categoryName: getCategoryById(beistellConfig, b.categoryId)?.name ?? '',
+        },
+        effectiveSort
+      )
+    );
 
     // Category summary within this supplier
     const catAgg = new Map<string, { categoryName: string; count: number; pieces: number }>();
@@ -1540,6 +1636,7 @@ export function buildAggregatedFasteners(
 
   for (const item of bom.items) {
     if (!includeDoc && item.isDoc) continue;
+    if (item.totalAnzahl <= 0) continue;
     const key = getPartGroupKey(item);
     if (excludedSet.has(key)) continue;
 
@@ -1547,7 +1644,8 @@ export function buildAggregatedFasteners(
       extraSet.has(key) || matchesFastenerKeywords(item, fastenerConfig.keywords);
     if (!isMatch) continue;
 
-    const coveringBg = getBeistellteilAncestor(item, bom, beistellConfig, includeDoc);
+    // Respect Phantom assemblies: screws inside a Phantom assembly count as outside sealed Beistell-BG!
+    const coveringBg = getBeistellteilAncestor(item, bom, beistellConfig, includeDoc, true);
     if (fastenerConfig.scopeMode === 'inside_beistell_bg' && coveringBg === null) {
       continue;
     }
@@ -1597,62 +1695,54 @@ export function buildAggregatedFasteners(
     }
   }
 
-  const list = Array.from(map.values());
+  const list = Array.from(map.values()).filter((f) => f.totalAnzahl > 0);
   for (const f of list) {
     f.usages.sort((u1, u2) =>
       comparePathSegments(u1.item.pathSegments, u2.item.pathSegments)
     );
   }
 
-  list.sort((a, b) => {
-    if (sortMode === 'qty_desc' || sortMode === 'qty_asc') {
-      const dir = sortMode === 'qty_desc' ? -1 : 1;
-      if (a.totalAnzahl !== b.totalAnzahl) return (a.totalAnzahl - b.totalAnzahl) * dir;
-    } else if (sortMode === 'category_asc') {
-      const catA = getCategoryById(
-        beistellConfig,
-        a.usages[0] ? getItemCategoryId(a.usages[0].item, beistellConfig) : null
-      );
-      const catB = getCategoryById(
-        beistellConfig,
-        b.usages[0] ? getItemCategoryId(b.usages[0].item, beistellConfig) : null
-      );
-      if (catA && !catB) return -1;
-      if (!catA && catB) return 1;
-      if (catA && catB) {
-        const cmpCat = catA.name.localeCompare(catB.name, 'de', {
-          numeric: true,
-          sensitivity: 'base',
-        });
-        if (cmpCat !== 0) return cmpCat;
-      }
-    } else if (sortMode === 'numbering') {
-      const segA = a.usages[0]?.item.pathSegments ?? [];
-      const segB = b.usages[0]?.item.pathSegments ?? [];
-      const cmpSeg = comparePathSegments(segA, segB);
-      if (cmpSeg !== 0) return cmpSeg;
-    } else if (sortMode === 'partnumber_asc') {
-      return a.bauteilnummer.localeCompare(b.bauteilnummer, 'de', {
-        numeric: true,
-        sensitivity: 'base',
-      });
-    }
-    const dir = sortMode === 'alpha_desc' ? -1 : 1;
-    const cmp1 = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
-      numeric: true,
-      sensitivity: 'base',
-    });
-    if (cmp1 !== 0) return cmp1 * dir;
-    const cmp2 = a.bezeichnung2.localeCompare(b.bezeichnung2, 'de', {
-      numeric: true,
-      sensitivity: 'base',
-    });
-    if (cmp2 !== 0) return cmp2 * dir;
-    return a.bauteilnummer.localeCompare(b.bauteilnummer, 'de', {
-      numeric: true,
-      sensitivity: 'base',
-    });
-  });
+  list.sort((a, b) =>
+    compareSortableRecords(
+      {
+        pathSegments: a.usages[0]?.item.pathSegments ?? [],
+        bauteilnummer: a.bauteilnummer,
+        bezeichnung1: a.bezeichnung1,
+        bezeichnung2: a.bezeichnung2,
+        beschreibung: a.beschreibung,
+        totalAnzahl: a.totalAnzahl,
+        buyerName:
+          getBuyerById(
+            beistellConfig,
+            a.usages[0] ? getItemBuyerId(a.usages[0].item, beistellConfig) : null
+          )?.name ?? '',
+        categoryName:
+          getCategoryById(
+            beistellConfig,
+            a.usages[0] ? getItemCategoryId(a.usages[0].item, beistellConfig) : null
+          )?.name ?? '',
+      },
+      {
+        pathSegments: b.usages[0]?.item.pathSegments ?? [],
+        bauteilnummer: b.bauteilnummer,
+        bezeichnung1: b.bezeichnung1,
+        bezeichnung2: b.bezeichnung2,
+        beschreibung: b.beschreibung,
+        totalAnzahl: b.totalAnzahl,
+        buyerName:
+          getBuyerById(
+            beistellConfig,
+            b.usages[0] ? getItemBuyerId(b.usages[0].item, beistellConfig) : null
+          )?.name ?? '',
+        categoryName:
+          getCategoryById(
+            beistellConfig,
+            b.usages[0] ? getItemCategoryId(b.usages[0].item, beistellConfig) : null
+          )?.name ?? '',
+      },
+      sortMode
+    )
+  );
 
   return list;
 }
