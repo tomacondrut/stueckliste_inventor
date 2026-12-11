@@ -58,6 +58,13 @@ export interface SavedFilter {
   createdAt: number;
 }
 
+export interface Buyer {
+  id: string;
+  name: string;
+  color: string;
+  description?: string;
+}
+
 export interface BeistellteilConfig {
   /** Part numbers marked as Beistellteil across all occurrences */
   suppliedPartNumbers: string[];
@@ -67,6 +74,10 @@ export interface BeistellteilConfig {
   excludedPositions: string[];
   /** Optional supplier notes keyed by Bauteilnummer or item ID */
   notes: Record<string, string>;
+  /** Defined procurement buyers / responsibilities (Einkäufer) */
+  buyers: Buyer[];
+  /** Mapping from Bauteilnummer or item ID -> Buyer.id */
+  buyerAssignments: Record<string, string>;
 }
 
 export type ActiveViewTab =
@@ -121,6 +132,7 @@ export interface AggregatedBeistellteil {
   totalAnzahl: number;
   occurrencesCount: number;
   note: string;
+  buyerId: string | null;
   usages: {
     item: BomItem;
     parentLabel: string;
@@ -138,17 +150,29 @@ export interface AggregatedBeistellteil {
   subsumedTotalAnzahl: number;
 }
 
+export interface AssemblyBeistellEntry {
+  /** Unique row key (item.id when unrolled, or partKey when rolled up at an assembly level) */
+  rowKey: string;
+  /** Representative item (for unrolled mode this is the exact item; for rolled-up mode the first occurrence) */
+  item: BomItem;
+  /** All occurrences summed into this entry */
+  sourceItems: BomItem[];
+  isCompleteAssembly: boolean;
+  directParentLabel: string;
+  relativePath: string;
+  /** Quantity per 1 unit of the grouping assembly */
+  anzahlPerAssembly: number;
+  /** Total quantity across all units of the grouping assembly */
+  totalAnzahl: number;
+  note: string;
+  buyerId: string | null;
+}
+
 export interface AssemblyBeistellGroup {
   assemblyItem: BomItem;
-  entries: {
-    item: BomItem;
-    isCompleteAssembly: boolean;
-    directParentLabel: string;
-    relativePath: string;
-    anzahlPerParent: number;
-    totalAnzahl: number;
-    note: string;
-  }[];
+  /** Full ancestor breadcrumb if grouping at depth > 1 */
+  assemblyPathLabel: string;
+  entries: AssemblyBeistellEntry[];
   totalPieces: number;
   uniquePartsCount: number;
 }
@@ -163,6 +187,17 @@ export interface PdfExportOptions {
   includeSummaryHeader: boolean;
   includeAggregatedBeistell: boolean;
   includeByAssemblyBeistell: boolean;
+  /**
+   * Level at which Beistellteile are grouped & summed in the By-Assembly section:
+   * 0 = no rollup (show every single occurrence under its level-1 assembly),
+   * 1 = sum up per level-1 assembly (e.g. per Bandelement),
+   * 2 = sum up per level-2 assembly, etc.
+   */
+  byAssemblySummaryLevel: number;
+  /** Whether to print installation locations (Einbauort / Verbauorte) in the PDF tables */
+  includeInstallationLocation: boolean;
+  /** Optional filter of buyer IDs to include in Beistellteile export (null = all buyers) */
+  selectedBuyerIds: string[] | null;
   includeFastenersList: boolean;
   includeFullBomHighlighted: boolean;
   fullBomRespectCurrentFilters: boolean;

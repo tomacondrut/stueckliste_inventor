@@ -1,36 +1,49 @@
 import React, { useMemo } from 'react';
-import { PackageCheck, Trash2, PlusCircle, MapPin, Info, Layers, RotateCcw } from 'lucide-react';
-import type { AggregatedBeistellteil } from '../types/bom';
-import { formatQty } from '../utils/bomParser';
+import { PackageCheck, Trash2, PlusCircle, MapPin, Info, Layers, RotateCcw, Users } from 'lucide-react';
+import type { AggregatedBeistellteil, Buyer } from '../types/bom';
+import { UNASSIGNED_BUYER_ID, formatQty } from '../utils/bomParser';
 import { useColumnWidths, type ColumnDef } from '../hooks/useColumnWidths';
 import { ResizableTh } from './ResizableTh';
 
 interface BeistellAggregatedViewProps {
   items: AggregatedBeistellteil[];
+  allItemsForCounts: AggregatedBeistellteil[];
+  buyers: Buyer[];
+  activeBuyerFilter: string | null;
+  onChangeBuyerFilter: (buyerId: string | null) => void;
+  onAssignBuyer: (keyOrPartNumber: string, buyerId: string | null) => void;
   affectedAssembliesCount: number;
   onUpdateNote: (keyOrPartNumber: string, note: string) => void;
   onRemoveAggregated: (agg: AggregatedBeistellteil) => void;
   onOpenBeistellModal: () => void;
+  onOpenBuyerManager: () => void;
 }
 
 export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
   items,
+  allItemsForCounts,
+  buyers,
+  activeBuyerFilter,
+  onChangeBuyerFilter,
+  onAssignBuyer,
   affectedAssembliesCount,
   onUpdateNote,
   onRemoveAggregated,
   onOpenBeistellModal,
+  onOpenBuyerManager,
 }) => {
   const columns: ColumnDef[] = useMemo(
     () => [
       { id: 'pos', defaultWidth: 54, minWidth: 42 },
-      { id: 'bn', defaultWidth: 130, minWidth: 85 },
-      { id: 'bez1', defaultWidth: 200, minWidth: 100 },
-      { id: 'bez2', defaultWidth: 175, minWidth: 95 },
-      { id: 'beschr', defaultWidth: 185, minWidth: 95 },
-      { id: 'gesamt', defaultWidth: 105, minWidth: 75 },
-      { id: 'usages', defaultWidth: 370, minWidth: 160 },
-      { id: 'note', defaultWidth: 180, minWidth: 100 },
-      { id: 'actions', defaultWidth: 52, minWidth: 44 },
+      { id: 'bn', defaultWidth: 125, minWidth: 85 },
+      { id: 'bez1', defaultWidth: 195, minWidth: 100 },
+      { id: 'bez2', defaultWidth: 165, minWidth: 95 },
+      { id: 'beschr', defaultWidth: 165, minWidth: 95 },
+      { id: 'buyer', defaultWidth: 175, minWidth: 115 },
+      { id: 'gesamt', defaultWidth: 102, minWidth: 75 },
+      { id: 'usages', defaultWidth: 340, minWidth: 150 },
+      { id: 'note', defaultWidth: 170, minWidth: 100 },
+      { id: 'actions', defaultWidth: 50, minWidth: 42 },
     ],
     []
   );
@@ -48,7 +61,17 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
     0
   );
 
-  if (items.length === 0) {
+  const buyerCounts = useMemo(() => {
+    const counts: Record<string, number> = { [UNASSIGNED_BUYER_ID]: 0 };
+    for (const b of buyers) counts[b.id] = 0;
+    for (const it of allItemsForCounts) {
+      if (it.buyerId && counts[it.buyerId] !== undefined) counts[it.buyerId] += 1;
+      else counts[UNASSIGNED_BUYER_ID] += 1;
+    }
+    return counts;
+  }, [allItemsForCounts, buyers]);
+
+  if (allItemsForCounts.length === 0) {
     return (
       <div className="table-card">
         <div className="empty-state">
@@ -70,6 +93,61 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {/* Buyer filter bar */}
+      <div className="toolbar-card" style={{ padding: '10px 14px' }}>
+        <div className="toolbar-row" style={{ justifyContent: 'space-between' }}>
+          <div className="buyer-filter-bar">
+            <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-secondary)', marginRight: 4 }}>
+              Einkäufer-Filter:
+            </span>
+            <button
+              type="button"
+              className={`buyer-filter-pill ${activeBuyerFilter === null ? 'active' : ''}`}
+              onClick={() => onChangeBuyerFilter(null)}
+            >
+              Alle ({allItemsForCounts.length})
+            </button>
+            {buyers.map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                className={`buyer-filter-pill ${activeBuyerFilter === b.id ? 'active' : ''}`}
+                style={
+                  activeBuyerFilter === b.id
+                    ? { background: b.color, borderColor: b.color, color: '#fff' }
+                    : undefined
+                }
+                onClick={() =>
+                  onChangeBuyerFilter(activeBuyerFilter === b.id ? null : b.id)
+                }
+              >
+                <span
+                  className="buyer-color-dot"
+                  style={{
+                    background: activeBuyerFilter === b.id ? '#fff' : b.color,
+                  }}
+                />
+                {b.name} ({buyerCounts[b.id] ?? 0})
+              </button>
+            ))}
+            <button
+              type="button"
+              className={`buyer-filter-pill ${activeBuyerFilter === UNASSIGNED_BUYER_ID ? 'active' : ''}`}
+              onClick={() =>
+                onChangeBuyerFilter(
+                  activeBuyerFilter === UNASSIGNED_BUYER_ID ? null : UNASSIGNED_BUYER_ID
+                )
+              }
+            >
+              Nicht zugewiesen ({buyerCounts[UNASSIGNED_BUYER_ID] ?? 0})
+            </button>
+          </div>
+          <button type="button" className="btn btn-sm" onClick={onOpenBuyerManager}>
+            <Users size={13} color="#2563eb" />
+            Einkäufer definieren
+          </button>
+        </div>
+      </div>
       <div className="summary-kpi-grid">
         <div className="kpi-card amber">
           <div className="kpi-value">{items.length}</div>
@@ -126,6 +204,9 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                 <ResizableTh colId="beschr" width={getWidth('beschr')} onStartResize={startResize} onResetColumn={resetColumn}>
                   Beschreibung
                 </ResizableTh>
+                <ResizableTh colId="buyer" width={getWidth('buyer')} onStartResize={startResize} onResetColumn={resetColumn}>
+                  Einkäufer / Beschaffung
+                </ResizableTh>
                 <ResizableTh
                   colId="gesamt"
                   width={getWidth('gesamt')}
@@ -146,7 +227,8 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
             </thead>
             <tbody>
               {items.map((agg, index) => {
-                const noteKey = agg.bauteilnummer || agg.usages[0]?.item.id || agg.key;
+                const assignKey = agg.bauteilnummer || agg.usages[0]?.item.id || agg.key;
+                const assignedBuyer = buyers.find((b) => b.id === agg.buyerId) ?? null;
                 return (
                   <tr key={agg.key}>
                     <td className="mono" style={{ color: 'var(--ink-muted)' }}>
@@ -172,6 +254,25 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                     <td style={{ color: 'var(--ink-secondary)' }}>{agg.bezeichnung2}</td>
                     <td style={{ color: 'var(--ink-muted)', fontSize: 12.5 }}>
                       {agg.beschreibung}
+                    </td>
+                    <td>
+                      <select
+                        className="buyer-select"
+                        style={{
+                          width: '100%',
+                          borderColor: assignedBuyer ? assignedBuyer.color : undefined,
+                          color: assignedBuyer ? assignedBuyer.color : 'var(--ink-muted)',
+                        }}
+                        value={agg.buyerId || ''}
+                        onChange={(e) => onAssignBuyer(assignKey, e.target.value || null)}
+                      >
+                        <option value="">— offen —</option>
+                        {buyers.map((b) => (
+                          <option key={b.id} value={b.id} style={{ color: '#0f172a' }}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
                     </td>
                     <td
                       className="qty-cell"
@@ -219,7 +320,7 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                         className="note-inline-input"
                         placeholder="z.B. Beistellung ab Lager..."
                         value={agg.note}
-                        onChange={(e) => onUpdateNote(noteKey, e.target.value)}
+                        onChange={(e) => onUpdateNote(assignKey, e.target.value)}
                       />
                     </td>
                     <td style={{ textAlign: 'right' }}>

@@ -8,41 +8,49 @@ import {
   Layers,
   RotateCcw,
 } from 'lucide-react';
-import type { BomItem } from '../types/bom';
+import type { BeistellteilConfig, BomItem } from '../types/bom';
 import type { FlattenedTreeRow } from '../utils/bomParser';
-import { formatQty } from '../utils/bomParser';
+import { formatQty, getBuyerById, getItemBuyerId } from '../utils/bomParser';
 import { useColumnWidths, type ColumnDef } from '../hooks/useColumnWidths';
 import { ResizableTh } from './ResizableTh';
 
 interface BomTreeTableProps {
   rows: FlattenedTreeRow[];
+  beistellConfig: BeistellteilConfig;
   partOccurrenceCounts: Record<string, number>;
   beistellAssignScope: 'part' | 'position';
   onToggleExpand: (id: string) => void;
   onToggleBeistellteil: (item: BomItem) => void;
+  onAssignBuyer: (item: BomItem, buyerId: string | null) => void;
   extraHeaders: string[];
 }
 
 interface BomRowProps {
   row: FlattenedTreeRow;
+  beistellConfig: BeistellteilConfig;
   occurrenceCount: number;
   beistellAssignScope: 'part' | 'position';
   onToggleExpand: (id: string) => void;
   onToggleBeistellteil: (item: BomItem) => void;
+  onAssignBuyer: (item: BomItem, buyerId: string | null) => void;
   extraHeaders: string[];
 }
 
 const BomRow = React.memo<BomRowProps>(
   ({
     row,
+    beistellConfig,
     occurrenceCount,
     beistellAssignScope,
     onToggleExpand,
     onToggleBeistellteil,
+    onAssignBuyer,
     extraHeaders,
   }) => {
     const { item } = row;
     const indentSteps = Math.max(0, item.depth - 1);
+    const assignedBuyerId = row.isBeistellteil ? getItemBuyerId(item, beistellConfig) : null;
+    const assignedBuyer = getBuyerById(beistellConfig, assignedBuyerId);
 
     const rowClasses = [
       item.depth === 1 ? 'row-depth-1' : '',
@@ -179,6 +187,28 @@ const BomRow = React.memo<BomRowProps>(
             </>
           )}
         </td>
+        <td>
+          {row.isBeistellteil ? (
+            <select
+              className="buyer-select"
+              style={{
+                width: '100%',
+                borderColor: assignedBuyer ? assignedBuyer.color : undefined,
+                color: assignedBuyer ? assignedBuyer.color : 'var(--ink-muted)',
+              }}
+              value={assignedBuyerId || ''}
+              onChange={(e) => onAssignBuyer(item, e.target.value || null)}
+              title="Einkäufer / Beschaffer für dieses Beistellteil zuweisen"
+            >
+              <option value="">— offen —</option>
+              {beistellConfig.buyers.map((b) => (
+                <option key={b.id} value={b.id} style={{ color: '#0f172a' }}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          ) : null}
+        </td>
       </tr>
     );
   }
@@ -188,23 +218,26 @@ BomRow.displayName = 'BomRow';
 
 export const BomTreeTable: React.FC<BomTreeTableProps> = ({
   rows,
+  beistellConfig,
   partOccurrenceCounts,
   beistellAssignScope,
   onToggleExpand,
   onToggleBeistellteil,
+  onAssignBuyer,
   extraHeaders,
 }) => {
   const columns: ColumnDef[] = useMemo(
     () => [
-      { id: 'objekt', defaultWidth: 245, minWidth: 120 },
-      { id: 'bauteilnummer', defaultWidth: 135, minWidth: 90 },
-      { id: 'anzahl', defaultWidth: 82, minWidth: 60 },
-      { id: 'gesamt', defaultWidth: 88, minWidth: 64 },
-      { id: 'bez1', defaultWidth: 230, minWidth: 100 },
-      { id: 'bez2', defaultWidth: 210, minWidth: 100 },
-      { id: 'beschr', defaultWidth: 230, minWidth: 100 },
+      { id: 'objekt', defaultWidth: 235, minWidth: 120 },
+      { id: 'bauteilnummer', defaultWidth: 130, minWidth: 90 },
+      { id: 'anzahl', defaultWidth: 78, minWidth: 60 },
+      { id: 'gesamt', defaultWidth: 84, minWidth: 64 },
+      { id: 'bez1', defaultWidth: 215, minWidth: 100 },
+      { id: 'bez2', defaultWidth: 195, minWidth: 100 },
+      { id: 'beschr', defaultWidth: 205, minWidth: 100 },
       ...extraHeaders.map((h) => ({ id: `extra_${h}`, defaultWidth: 150, minWidth: 80 })),
-      { id: 'beistell', defaultWidth: 175, minWidth: 120 },
+      { id: 'beistell', defaultWidth: 165, minWidth: 120 },
+      { id: 'buyer', defaultWidth: 170, minWidth: 110 },
     ],
     [extraHeaders]
   );
@@ -319,6 +352,14 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
               >
                 Beistellteil
               </ResizableTh>
+              <ResizableTh
+                colId="buyer"
+                width={getWidth('buyer')}
+                onStartResize={startResize}
+                onResetColumn={resetColumn}
+              >
+                Einkäufer / Beschaffung
+              </ResizableTh>
             </tr>
           </thead>
           <tbody>
@@ -326,12 +367,14 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
               <BomRow
                 key={row.item.id}
                 row={row}
+                beistellConfig={beistellConfig}
                 occurrenceCount={
                   row.item.bauteilnummer ? partOccurrenceCounts[row.item.bauteilnummer] ?? 1 : 1
                 }
                 beistellAssignScope={beistellAssignScope}
                 onToggleExpand={onToggleExpand}
                 onToggleBeistellteil={onToggleBeistellteil}
+                onAssignBuyer={onAssignBuyer}
                 extraHeaders={extraHeaders}
               />
             ))}

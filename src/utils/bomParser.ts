@@ -2,14 +2,106 @@ import * as XLSX from 'xlsx';
 import type {
   AggregatedBeistellteil,
   AggregatedFastener,
+  AssemblyBeistellEntry,
   AssemblyBeistellGroup,
   BeistellteilConfig,
   BomItem,
+  Buyer,
   FastenerConfig,
   ParsedBom,
   SavedFilter,
   SortMode,
 } from '../types/bom';
+
+export const BUYER_COLOR_PALETTE: string[] = [
+  '#2563eb', // Blue
+  '#d97706', // Amber
+  '#0d9488', // Teal
+  '#7c3aed', // Purple
+  '#16a34a', // Green
+  '#e11d48', // Rose
+  '#475569', // Slate
+  '#ea580c', // Orange
+];
+
+export const DEFAULT_BUYERS: Buyer[] = [
+  {
+    id: 'buyer_eigenfertigung',
+    name: 'Wir (Eigenfertigung)',
+    color: '#2563eb',
+    description: 'Baugruppen / Bauteile aus eigener Fertigung',
+  },
+  {
+    id: 'buyer_zukauf_wir',
+    name: 'Wir (Zukauf / Bestellung)',
+    color: '#d97706',
+    description: 'Einzelteile von uns bestellt (z.B. Sensoren, Schalter, Tragrollen)',
+  },
+  {
+    id: 'buyer_zwischenlieferant',
+    name: 'Zwischenlieferant',
+    color: '#0d9488',
+    description: 'Beschaffung durch zwischengeschalteten Lieferanten (z.B. Schrauben / Normteile)',
+  },
+];
+
+export const UNASSIGNED_BUYER_ID = '__unassigned__';
+
+export function createEmptyBeistellConfig(): BeistellteilConfig {
+  return {
+    suppliedPartNumbers: [],
+    suppliedPositions: [],
+    excludedPositions: [],
+    notes: {},
+    buyers: DEFAULT_BUYERS.map((b) => ({ ...b })),
+    buyerAssignments: {},
+  };
+}
+
+export function normalizeBeistellConfig(
+  raw?: Partial<BeistellteilConfig> | null
+): BeistellteilConfig {
+  if (!raw) return createEmptyBeistellConfig();
+  return {
+    suppliedPartNumbers: Array.isArray(raw.suppliedPartNumbers) ? raw.suppliedPartNumbers : [],
+    suppliedPositions: Array.isArray(raw.suppliedPositions) ? raw.suppliedPositions : [],
+    excludedPositions: Array.isArray(raw.excludedPositions) ? raw.excludedPositions : [],
+    notes: raw.notes && typeof raw.notes === 'object' ? raw.notes : {},
+    buyers:
+      Array.isArray(raw.buyers) && raw.buyers.length > 0
+        ? raw.buyers
+        : DEFAULT_BUYERS.map((b) => ({ ...b })),
+    buyerAssignments:
+      raw.buyerAssignments && typeof raw.buyerAssignments === 'object'
+        ? raw.buyerAssignments
+        : {},
+  };
+}
+
+export function getItemBuyerId(item: BomItem, config: BeistellteilConfig): string | null {
+  const raw =
+    config.buyerAssignments[item.id] ??
+    (item.bauteilnummer ? config.buyerAssignments[item.bauteilnummer] : undefined) ??
+    null;
+  if (!raw) return null;
+  // Ensure referenced buyer still exists
+  if (!config.buyers.some((b) => b.id === raw)) return null;
+  return raw;
+}
+
+export function getBuyerById(config: BeistellteilConfig, buyerId: string | null): Buyer | null {
+  if (!buyerId) return null;
+  return config.buyers.find((b) => b.id === buyerId) ?? null;
+}
+
+export function matchesBuyerFilter(
+  buyerId: string | null,
+  selectedBuyerIds?: string[] | null
+): boolean {
+  if (!selectedBuyerIds) return true;
+  if (buyerId === null) return selectedBuyerIds.includes(UNASSIGNED_BUYER_ID);
+  return selectedBuyerIds.includes(buyerId);
+}
 
 /**
  * Natural numeric path parser for Inventor "Objekt" column like "1.12.3.1"
@@ -620,7 +712,8 @@ export function buildAggregatedBeistellteile(
   bom: ParsedBom,
   beistellConfig: BeistellteilConfig,
   includeDoc: boolean,
-  sortMode: SortMode
+  sortMode: SortMode,
+  selectedBuyerIds: string[] | null = null
 ): AggregatedBeistellteil[] {
   const map = new Map<string, AggregatedBeistellteil>();
   const subsumedByPartKey = new Map<
@@ -647,6 +740,9 @@ export function buildAggregatedBeistellteile(
     }
 
     if (!isItemBeistellteil(item, beistellConfig)) continue;
+
+    const buyerId = getItemBuyerId(item, beistellConfig);
+    if (!matchesBuyerFilter(buyerId, selectedBuyerIds)) continue;
 
     const parentItem = item.parentId ? bom.byId[item.parentId] : null;
     const topItem = bom.byId[item.topLevelId] ?? item;
@@ -676,6 +772,9 @@ export function buildAggregatedBeistellteile(
       if (!existing.note) {
         existing.note = getBeistellteilNote(item, beistellConfig);
       }
+      if (!existing.buyerId && buyerId) {
+        existing.buyerId = buyerId;
+      }
     } else {
       map.set(key, {
         key,
@@ -688,6 +787,7 @@ export function buildAggregatedBeistellteile(
         totalAnzahl: item.totalAnzahl,
         occurrencesCount: 1,
         note: getBeistellteilNote(item, beistellConfig),
+        buyerId,
         usages: [usage],
         subsumedUsages: [],
         subsumedTotalAnzahl: 0,
@@ -733,61 +833,154 @@ export function buildAggregatedBeistellteile(
 }
 
 /**
- * Computes Beistellteile grouped by top-level assembly (separat pro Baugruppe).
+ * Computes Beistellteile grouped by assembly at `summaryLevel`:
+ * - summaryLevel = 0: No rollup (every individual occurrence listed under its level-1 assembly).
+ * - summaryLevel >= 1: Groups by assemblies up to depth `summaryLevel` (e.g. 1 = per level-1 Bandelement)
+ *   and sums identical articles (same Bauteilnummer) inside each assembly!
  * Excludes items already covered by a supplied parent Beistellteil assembly.
  */
 export function buildBeistellteileByAssembly(
   bom: ParsedBom,
   beistellConfig: BeistellteilConfig,
   includeDoc: boolean,
-  sortMode: SortMode
+  sortMode: SortMode,
+  summaryLevel = 0,
+  selectedBuyerIds: string[] | null = null
 ): AssemblyBeistellGroup[] {
-  const groupMap = new Map<string, AssemblyBeistellGroup>();
+  const groupMap = new Map<
+    string,
+    {
+      assemblyItem: BomItem;
+      assemblyPathLabel: string;
+      entryMap: Map<string, AssemblyBeistellEntry>;
+      entries: AssemblyBeistellEntry[];
+      totalPieces: number;
+    }
+  >();
 
   for (const item of bom.items) {
     if (!isEffectiveBeistellteil(item, bom, beistellConfig, includeDoc)) continue;
 
-    const topItem = bom.byId[item.topLevelId] ?? item;
-    const directParent = item.parentId ? bom.byId[item.parentId] : null;
+    const buyerId = getItemBuyerId(item, beistellConfig);
+    if (!matchesBuyerFilter(buyerId, selectedBuyerIds)) continue;
+
     const hasVisibleChildren = item.childrenIds.some((cid) => {
       const c = bom.byId[cid];
       return c && (includeDoc || !c.isDoc);
     });
-    const relativePath =
-      item.ancestorPathLabels.length > 1
-        ? item.ancestorPathLabels.slice(1).join(' > ')
-        : item.depth === 1
-          ? 'Komplette Hauptbaugruppe (Ebene 1)'
-          : 'Direkt in Hauptbaugruppe';
 
-    const entry = {
-      item,
-      isCompleteAssembly: hasVisibleChildren,
-      directParentLabel: directParent ? formatShortItemLabel(directParent) : 'Hauptebene',
-      relativePath,
-      anzahlPerParent: item.anzahl,
-      totalAnzahl: item.totalAnzahl,
-      note: getBeistellteilNote(item, beistellConfig),
-    };
-
-    const existing = groupMap.get(topItem.id);
-    if (existing) {
-      existing.entries.push(entry);
-      existing.totalPieces = roundQty(existing.totalPieces + item.totalAnzahl);
+    // Determine grouping assembly based on summaryLevel
+    let groupAsm: BomItem;
+    if (summaryLevel <= 0) {
+      groupAsm = bom.byId[item.topLevelId] ?? item;
+    } else if (item.depth > summaryLevel) {
+      const ancId = item.ancestorPathIds[summaryLevel - 1];
+      groupAsm = (ancId ? bom.byId[ancId] : null) ?? bom.byId[item.topLevelId] ?? item;
+    } else if (item.depth === 1 || hasVisibleChildren) {
+      groupAsm = item;
     } else {
-      groupMap.set(topItem.id, {
-        assemblyItem: topItem,
-        entries: [entry],
-        totalPieces: item.totalAnzahl,
-        uniquePartsCount: 0,
+      groupAsm = (item.parentId ? bom.byId[item.parentId] : null) ?? item;
+    }
+
+    const directParent = item.parentId ? bom.byId[item.parentId] : null;
+    const qtyPerOneGroupAsm =
+      item.id === groupAsm.id
+        ? 1
+        : groupAsm.totalAnzahl > 0
+          ? roundQty(item.totalAnzahl / groupAsm.totalAnzahl)
+          : item.anzahl;
+
+    const relDepthStart = groupAsm.depth;
+    const relativePathSingle =
+      item.id === groupAsm.id
+        ? hasVisibleChildren
+          ? `Komplette Baugruppe (Ebene ${item.depth})`
+          : `Direkt auf Ebene ${item.depth}`
+        : item.ancestorPathLabels.length > relDepthStart
+          ? item.ancestorPathLabels.slice(relDepthStart).join(' > ')
+          : `Direkt in BG ${groupAsm.objekt}`;
+
+    let group = groupMap.get(groupAsm.id);
+    if (!group) {
+      group = {
+        assemblyItem: groupAsm,
+        assemblyPathLabel:
+          groupAsm.ancestorPathLabels.length > 0
+            ? groupAsm.ancestorPathLabels.join(' > ')
+            : '',
+        entryMap: new Map(),
+        entries: [],
+        totalPieces: 0,
+      };
+      groupMap.set(groupAsm.id, group);
+    }
+
+    group.totalPieces = roundQty(group.totalPieces + item.totalAnzahl);
+
+    if (summaryLevel <= 0) {
+      group.entries.push({
+        rowKey: item.id,
+        item,
+        sourceItems: [item],
+        isCompleteAssembly: hasVisibleChildren,
+        directParentLabel: directParent ? formatShortItemLabel(directParent) : 'Hauptebene',
+        relativePath: relativePathSingle,
+        anzahlPerAssembly: qtyPerOneGroupAsm,
+        totalAnzahl: item.totalAnzahl,
+        note: getBeistellteilNote(item, beistellConfig),
+        buyerId,
       });
+    } else {
+      // Rollup identical parts inside the same grouping assembly
+      const partKey = getPartGroupKey(item);
+      const existing = group.entryMap.get(partKey);
+      if (existing) {
+        existing.sourceItems.push(item);
+        existing.anzahlPerAssembly = roundQty(existing.anzahlPerAssembly + qtyPerOneGroupAsm);
+        existing.totalAnzahl = roundQty(existing.totalAnzahl + item.totalAnzahl);
+        if (hasVisibleChildren) existing.isCompleteAssembly = true;
+        if (!existing.note) existing.note = getBeistellteilNote(item, beistellConfig);
+        if (!existing.buyerId && buyerId) existing.buyerId = buyerId;
+      } else {
+        const entry: AssemblyBeistellEntry = {
+          rowKey: `${groupAsm.id}::${partKey}`,
+          item,
+          sourceItems: [item],
+          isCompleteAssembly: hasVisibleChildren,
+          directParentLabel: directParent ? formatShortItemLabel(directParent) : 'Hauptebene',
+          relativePath: relativePathSingle,
+          anzahlPerAssembly: qtyPerOneGroupAsm,
+          totalAnzahl: item.totalAnzahl,
+          note: getBeistellteilNote(item, beistellConfig),
+          buyerId,
+        };
+        group.entryMap.set(partKey, entry);
+        group.entries.push(entry);
+      }
     }
   }
 
-  const groups = Array.from(groupMap.values());
-  for (const g of groups) {
+  const groups: AssemblyBeistellGroup[] = [];
+  for (const g of groupMap.values()) {
+    // Finalize rolled-up relativePath strings when multiple occurrences were summed
+    for (const e of g.entries) {
+      if (e.sourceItems.length > 1) {
+        e.sourceItems.sort((a, b) => comparePathSegments(a.pathSegments, b.pathSegments));
+        e.item = e.sourceItems[0];
+        const perPosStr = e.sourceItems
+          .map((si) => {
+            const perBg =
+              g.assemblyItem.totalAnzahl > 0
+                ? roundQty(si.totalAnzahl / g.assemblyItem.totalAnzahl)
+                : si.anzahl;
+            return `Pos ${si.objekt} (${formatQty(perBg)}×)`;
+          })
+          .join(', ');
+        e.relativePath = `${e.sourceItems.length} Einbauorte: ${perPosStr}`;
+      }
+    }
+
     const uniq = new Set(g.entries.map((e) => getPartGroupKey(e.item)));
-    g.uniquePartsCount = uniq.size;
     g.entries.sort((a, b) => {
       if (sortMode === 'alpha_asc' || sortMode === 'alpha_desc') {
         const dir = sortMode === 'alpha_asc' ? 1 : -1;
@@ -797,7 +990,22 @@ export function buildBeistellteileByAssembly(
         });
         if (cmp !== 0) return cmp * dir;
       }
+      if (sortMode === 'partnumber_asc') {
+        const cmp = a.item.bauteilnummer.localeCompare(b.item.bauteilnummer, 'de', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+        if (cmp !== 0) return cmp;
+      }
       return comparePathSegments(a.item.pathSegments, b.item.pathSegments);
+    });
+
+    groups.push({
+      assemblyItem: g.assemblyItem,
+      assemblyPathLabel: g.assemblyPathLabel,
+      entries: g.entries,
+      totalPieces: g.totalPieces,
+      uniquePartsCount: uniq.size,
     });
   }
 
