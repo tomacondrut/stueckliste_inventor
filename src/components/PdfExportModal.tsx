@@ -74,7 +74,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     includeAggregatedBeistell: p === 'bandhersteller' || p === 'supplier',
     includeByAssemblyBeistell: p === 'bandhersteller' || p === 'supplier',
     byAssemblySummaryLevel: defaultSummaryLevel,
-    includeInstallationLocation: p !== 'lieferabstimmung',
+    includeInstallationLocation: false,
     includeBuyerColumn: p !== 'bandhersteller',
     selectedBuyerIds: null,
     selectedCategoryIds: null,

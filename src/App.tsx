@@ -281,7 +281,7 @@ export function App() {
       visibility.visibleIds,
       visibility.contextOnlyIds,
       deferredExpandedIds,
-      sortMode,
+      'numbering',
       beistellConfig,
       autoExpandForSearch
     );
@@ -290,7 +290,6 @@ export function App() {
     visibility.visibleIds,
     visibility.contextOnlyIds,
     deferredExpandedIds,
-    sortMode,
     beistellConfig,
     autoExpandForSearch,
   ]);
@@ -960,24 +959,26 @@ export function App() {
                 </>
               )}
 
-              <div className="control-group">
-                <ArrowUpDown size={14} color="#64748b" />
-                <label htmlFor="sort-select">Sortierung:</label>
-                <select
-                  id="sort-select"
-                  className="select-input"
-                  value={sortMode}
-                  onChange={(e) => setSortMode(e.target.value as SortMode)}
-                >
-                  <option value="numbering">Nummerierung (1, 1.1, 1.2…)</option>
-                  <option value="alpha_asc">Alphabetisch (A–Z)</option>
-                  <option value="alpha_desc">Alphabetisch (Z–A)</option>
-                  <option value="category_asc">Kategorie (gruppiert A–Z)</option>
-                  <option value="qty_desc">Anzahl / Gesamtmenge (absteigend)</option>
-                  <option value="qty_asc">Anzahl / Gesamtmenge (aufsteigend)</option>
-                  <option value="partnumber_asc">Bauteilnummer (aufsteigend)</option>
-                </select>
-              </div>
+              {activeTab !== 'bom' && (
+                <div className="control-group">
+                  <ArrowUpDown size={14} color="#64748b" />
+                  <label htmlFor="sort-select">Sortierung:</label>
+                  <select
+                    id="sort-select"
+                    className="select-input"
+                    value={sortMode}
+                    onChange={(e) => setSortMode(e.target.value as SortMode)}
+                  >
+                    <option value="numbering">Nummerierung (1, 1.1, 1.2…)</option>
+                    <option value="alpha_asc">Alphabetisch (A–Z)</option>
+                    <option value="alpha_desc">Alphabetisch (Z–A)</option>
+                    <option value="category_asc">Kategorie (gruppiert A–Z)</option>
+                    <option value="qty_desc">Anzahl / Gesamtmenge (absteigend)</option>
+                    <option value="qty_asc">Anzahl / Gesamtmenge (aufsteigend)</option>
+                    <option value="partnumber_asc">Bauteilnummer (aufsteigend)</option>
+                  </select>
+                </div>
+              )}
 
               <label
                 className={`checkbox-pill ${includeDoc ? 'checked' : ''}`}

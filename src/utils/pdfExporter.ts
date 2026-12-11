@@ -1012,7 +1012,7 @@ export function generateSupplierPdf(
       evalRes.visibleIds,
       evalRes.contextOnlyIds,
       effectiveExpanded,
-      ctx.sortMode,
+      'numbering',
       ctx.beistellConfig,
       !options.fullBomRespectCurrentDepth
     );
