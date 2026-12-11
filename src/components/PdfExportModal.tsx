@@ -3,7 +3,7 @@ import { FileDown, X, CheckCircle2, Users, Tags } from 'lucide-react';
 import type { Buyer, Category, FastenerScopeMode, PdfExportOptions } from '../types/bom';
 import { UNASSIGNED_BUYER_ID, UNASSIGNED_CATEGORY_ID } from '../utils/bomParser';
 
-export type PdfModalPreset = 'supplier' | 'lieferabstimmung' | 'fasteners';
+export type PdfModalPreset = 'bandhersteller' | 'supplier' | 'lieferabstimmung' | 'fasteners';
 
 interface PdfExportModalProps {
   defaultProjectTitle: string;
@@ -63,23 +63,26 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     authorName: '',
     dateStr: todayStr,
     generalNote:
-      p === 'lieferabstimmung'
-        ? 'Lieferabstimmung: Aufsummierte Einzelteile getrennt nach Lieferanten/Einkäufern (ohne Baugruppenstruktur).'
-        : p === 'fasteners'
-          ? `Gesamtübersicht Befestigungsmaterial (${scopeText}).`
-          : 'Alle farblich (gelb/amber) markierten Positionen sind Beistellteile mit zugeordneter Beschaffungszuständigkeit.',
+      p === 'bandhersteller'
+        ? 'Alle aufgelisteten sowie in der Gesamtstückliste farblich (gelb/amber) markierten Positionen werden als Beistellteile beigestellt.'
+        : p === 'lieferabstimmung'
+          ? 'Lieferabstimmung: Aufsummierte Einzelteile getrennt nach Lieferanten/Einkäufern (ohne Baugruppenstruktur).'
+          : p === 'fasteners'
+            ? `Gesamtübersicht Befestigungsmaterial (${scopeText}).`
+            : 'Alle farblich (gelb/amber) markierten Positionen sind Beistellteile mit zugeordneter Beschaffungszuständigkeit.',
     includeSummaryHeader: true,
-    includeAggregatedBeistell: p === 'supplier',
-    includeByAssemblyBeistell: p === 'supplier',
+    includeAggregatedBeistell: p === 'bandhersteller' || p === 'supplier',
+    includeByAssemblyBeistell: p === 'bandhersteller' || p === 'supplier',
     byAssemblySummaryLevel: defaultSummaryLevel,
     includeInstallationLocation: p !== 'lieferabstimmung',
+    includeBuyerColumn: p !== 'bandhersteller',
     selectedBuyerIds: null,
     selectedCategoryIds: null,
     includeLieferabstimmung: p === 'lieferabstimmung',
     lieferabstimmungExplodeAssemblies: true,
     lieferabstimmungPageBreakPerSupplier: true,
     includeFastenersList: p === 'fasteners',
-    includeFullBomHighlighted: p === 'supplier',
+    includeFullBomHighlighted: p === 'bandhersteller' || p === 'supplier',
     fullBomRespectCurrentFilters: true,
     fullBomRespectCurrentDepth: false,
     orientation: 'landscape',
@@ -171,25 +174,37 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
             <div className="scope-segmented" style={{ width: '100%' }}>
               <button
                 type="button"
+                className={`scope-seg-btn ${activePreset === 'bandhersteller' ? 'active' : ''}`}
+                style={{ flex: 1 }}
+                onClick={() => applyPreset('bandhersteller')}
+                title="Beistellteile, nach Baugruppen & markierte Gesamtstückliste OHNE Einkäufer-Spalte"
+              >
+                Bandhersteller (ohne Einkäufer)
+              </button>
+              <button
+                type="button"
                 className={`scope-seg-btn ${activePreset === 'supplier' ? 'active' : ''}`}
                 style={{ flex: 1 }}
                 onClick={() => applyPreset('supplier')}
+                title="Vollständige Übersicht inkl. Einkäufer-Zuordnung"
               >
-                Lieferanten-Übersicht
+                Vollständig (mit Einkäufer)
               </button>
               <button
                 type="button"
                 className={`scope-seg-btn ${activePreset === 'lieferabstimmung' ? 'active' : ''}`}
                 style={{ flex: 1 }}
                 onClick={() => applyPreset('lieferabstimmung')}
+                title="Einzelteile ohne Baugruppen getrennt nach Lieferanten"
               >
-                Lieferabstimmung (nach Lieferanten)
+                Lieferabstimmung
               </button>
               <button
                 type="button"
                 className={`scope-seg-btn ${activePreset === 'fasteners' ? 'active' : ''}`}
                 style={{ flex: 1 }}
                 onClick={() => applyPreset('fasteners')}
+                title="Nur Befestigungsmaterial / Schraubenliste"
               >
                 Befestigungsmaterial
               </button>
@@ -625,24 +640,46 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
               border: '1px solid var(--border)',
             }}
           >
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                fontSize: 12.5,
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={options.includeInstallationLocation}
-                onChange={(e) => update('includeInstallationLocation', e.target.checked)}
-                style={{ width: 16, height: 16, accentColor: 'var(--primary)' }}
-              />
-              <span>Einbauort / Verbauorte in den Tabellen mitdrucken</span>
-            </label>
+            <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap' }}>
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={options.includeInstallationLocation}
+                  onChange={(e) => update('includeInstallationLocation', e.target.checked)}
+                  style={{ width: 16, height: 16, accentColor: 'var(--primary)' }}
+                />
+                <span>Einbauort / Verbauorte mitdrucken</span>
+              </label>
+
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+                title="Deaktivieren für Bandhersteller-PDF: druckt Beistellteile & markierte Stückliste ohne Einkäufer-Angabe"
+              >
+                <input
+                  type="checkbox"
+                  checked={options.includeBuyerColumn}
+                  onChange={(e) => update('includeBuyerColumn', e.target.checked)}
+                  style={{ width: 16, height: 16, accentColor: 'var(--primary)' }}
+                />
+                <span>Einkäufer / Lieferant in Tabellen mitdrucken</span>
+              </label>
+            </div>
 
             <div
               style={{

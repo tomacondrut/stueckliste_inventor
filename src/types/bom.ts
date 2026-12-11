@@ -233,6 +233,8 @@ export interface PdfExportOptions {
   byAssemblySummaryLevel: number;
   /** Whether to print installation locations (Einbauort / Verbauorte) in the PDF tables */
   includeInstallationLocation: boolean;
+  /** Whether to print the buyer / procurement responsibility (Einkäufer) in Beistellteile & BOM tables */
+  includeBuyerColumn: boolean;
   /** Optional filter of buyer IDs to include in Beistellteile export (null = all buyers) */
   selectedBuyerIds: string[] | null;
   /** Optional filter of category IDs to include in Beistellteile export (null = all categories) */

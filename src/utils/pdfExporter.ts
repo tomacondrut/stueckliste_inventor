@@ -253,7 +253,9 @@ export function generateSupplierPdf(
       ctx.includeDoc ? 'Mitberücksichtigt' : 'Ausgeblendet (nur Artikelnummern)',
     ]);
     if (!isFastenerOnlyReport) {
-      metaItems.push(['Einkäufer:', buyerFilterLabel]);
+      if (options.includeBuyerColumn || options.includeLieferabstimmung) {
+        metaItems.push(['Einkäufer:', buyerFilterLabel]);
+      }
       metaItems.push(['Kategorien:', categoryFilterLabel]);
     }
     if (!isLieferabstimmungOnlyReport) {
@@ -599,9 +601,12 @@ export function generateSupplierPdf(
       doc.addPage();
       cursorY = 14;
     }
+    const aggSubtitle = options.includeBuyerColumn
+      ? `Einkäufer: ${buyerFilterLabel} | Kategorien: ${categoryFilterLabel} | Unterteile kompletter Beistell-Baugruppen sind nicht doppelt gezählt.`
+      : `Kategorien: ${categoryFilterLabel} | Alle beigestellten Artikel summiert über alle Baugruppen (ohne Doppelzählung).`;
     drawSectionHeading(
       'Beistellteile - Gesamtübersicht (summiert über alle Baugruppen)',
-      `Einkäufer: ${buyerFilterLabel} | Kategorien: ${categoryFilterLabel} | Unterteile kompletter Beistell-Baugruppen sind nicht doppelt gezählt.`
+      aggSubtitle
     );
 
     if (aggregated.length === 0) {
@@ -613,17 +618,22 @@ export function generateSupplierPdf(
     } else {
       const hasAnyNote = aggregated.some((a) => a.note.trim().length > 0);
       const showLoc = options.includeInstallationLocation;
+      const showBuyer = options.includeBuyerColumn;
 
-      const headRow = ['#', 'Bauteilnr.', 'Bezeichnung 1', 'Bezeichnung 2 / Maße', 'Beschreibung', 'Einkäufer', 'Kategorie', 'Gesamt'];
+      const headRow = ['#', 'Bauteilnr.', 'Bezeichnung 1', 'Bezeichnung 2 / Maße', 'Beschreibung'];
+      let nextColIdx = 5;
+      const buyerColIdx = showBuyer ? nextColIdx++ : -1;
+      if (showBuyer) headRow.push('Einkäufer');
+      const catColIdx = nextColIdx++;
+      headRow.push('Kategorie');
+      const qtyColIdx = nextColIdx++;
+      headRow.push('Gesamt');
+      const locColIdx = showLoc ? nextColIdx++ : -1;
       if (showLoc) headRow.push('Verbaut in (Position & Menge)');
       if (hasAnyNote) headRow.push('Hinweis');
 
       const buyerColorsPerRow: ([number, number, number] | null)[] = [];
       const catColorsPerRow: ([number, number, number] | null)[] = [];
-      const buyerColIdx = 5;
-      const catColIdx = 6;
-      const qtyColIdx = 7;
-      const locColIdx = showLoc ? 8 : -1;
 
       const body = aggregated.map((agg, idx) => {
         const buyer = getBuyerById(ctx.beistellConfig, agg.buyerId);
@@ -641,10 +651,9 @@ export function generateSupplierPdf(
           sanitizePdfText(bez1Label),
           sanitizePdfText(agg.bezeichnung2 || ''),
           sanitizePdfText(agg.beschreibung || ''),
-          sanitizePdfText(buyer ? buyer.name : '-'),
-          sanitizePdfText(cat ? cat.name : '-'),
-          formatQty(agg.totalAnzahl),
         ];
+        if (showBuyer) row.push(sanitizePdfText(buyer ? buyer.name : '-'));
+        row.push(sanitizePdfText(cat ? cat.name : '-'), formatQty(agg.totalAnzahl));
 
         if (showLoc) {
           const usageLinesList = agg.usages.map(
@@ -669,13 +678,15 @@ export function generateSupplierPdf(
       const columnStyles: UserOptions['columnStyles'] = {
         0: { cellWidth: 13, halign: 'center', cellPadding: { top: 2, bottom: 2, left: 1.2, right: 1.2 } },
         1: { cellWidth: 21, fontStyle: 'bold' },
-        [buyerColIdx]: { cellWidth: 28, fontStyle: 'bold' },
-        [catColIdx]: { cellWidth: 26, fontStyle: 'bold' },
-        [qtyColIdx]: { cellWidth: 17, halign: 'right', fontStyle: 'bold', textColor: amberText },
+        [catColIdx]: { cellWidth: 28, fontStyle: 'bold' },
+        [qtyColIdx]: { cellWidth: 18, halign: 'right', fontStyle: 'bold', textColor: amberText },
       };
+      if (buyerColIdx >= 0) {
+        columnStyles[buyerColIdx] = { cellWidth: 28, fontStyle: 'bold' };
+      }
       if (locColIdx >= 0) {
         columnStyles[locColIdx] = {
-          cellWidth: options.orientation === 'landscape' ? 60 : 38,
+          cellWidth: options.orientation === 'landscape' ? (showBuyer ? 60 : 74) : showBuyer ? 38 : 48,
           fontSize: 7.0,
         };
       }
@@ -688,7 +699,7 @@ export function generateSupplierPdf(
         theme: 'grid',
         styles: {
           font: 'helvetica',
-          fontSize: 7.5,
+          fontSize: 7.6,
           cellPadding: 1.8,
           textColor: primaryDark,
           lineColor: borderLight,
@@ -699,14 +710,14 @@ export function generateSupplierPdf(
           fillColor: primaryDark,
           textColor: [255, 255, 255],
           fontStyle: 'bold',
-          fontSize: 7.7,
+          fontSize: 7.8,
         },
         alternateRowStyles: {
           fillColor: [255, 251, 235],
         },
         columnStyles,
         didParseCell: (data) => {
-          if (data.section === 'body' && data.column.index === buyerColIdx) {
+          if (data.section === 'body' && buyerColIdx >= 0 && data.column.index === buyerColIdx) {
             const rgb = buyerColorsPerRow[data.row.index];
             data.cell.styles.textColor = rgb ?? slateMuted;
           } else if (data.section === 'body' && data.column.index === catColIdx) {
@@ -721,16 +732,16 @@ export function generateSupplierPdf(
     }
   }
 
-  // --- SECTION: Beistellteile by Assembly (with configurable summary level & optional location) ---
+  // --- SECTION: Beistellteile by Assembly (with configurable summary level & optional location/buyer) ---
   if (options.includeByAssemblyBeistell) {
     if (options.includeAggregatedBeistell && cursorY > pageHeight - 55) {
       doc.addPage();
       cursorY = 14;
     }
-    drawSectionHeading(
-      `Beistellteile - Nach Baugruppen (${summaryLevelLabel})`,
-      `Einkäufer: ${buyerFilterLabel} | Einbauort: ${options.includeInstallationLocation ? 'Mitgedruckt' : 'Ausgeblendet'}`
-    );
+    const asmSubtitle = options.includeBuyerColumn
+      ? `Einkäufer: ${buyerFilterLabel} | Einbauort: ${options.includeInstallationLocation ? 'Mitgedruckt' : 'Ausgeblendet'}`
+      : `Beistellteile je Baugruppe | Einbauort: ${options.includeInstallationLocation ? 'Mitgedruckt' : 'Ausgeblendet'}`;
+    drawSectionHeading(`Beistellteile - Nach Baugruppen (${summaryLevelLabel})`, asmSubtitle);
 
     if (byAssembly.length === 0) {
       doc.setFont('helvetica', 'italic');
@@ -740,6 +751,7 @@ export function generateSupplierPdf(
       cursorY += 10;
     } else {
       const showLoc = options.includeInstallationLocation;
+      const showBuyer = options.includeBuyerColumn;
       const isRolledUp = options.byAssemblySummaryLevel > 0;
 
       for (const group of byAssembly) {
@@ -778,16 +790,20 @@ export function generateSupplierPdf(
           'Bauteilnr.',
           'Bezeichnung / Maße',
           'Beschreibung',
-          'Einkäufer',
-          'Kategorie',
         ];
-        if (showLoc) headRow.push('Einbauort innerhalb BG');
+        let nextColIdx = 4;
+        const buyerColIdx = showBuyer ? nextColIdx++ : -1;
+        if (showBuyer) headRow.push('Einkäufer');
+        const catColIdx = nextColIdx++;
+        headRow.push('Kategorie');
+        if (showLoc) {
+          nextColIdx++;
+          headRow.push('Einbauort innerhalb BG');
+        }
+        const qtyBgIdx = nextColIdx++;
+        const qtyTotalIdx = nextColIdx++;
         headRow.push('Menge/BG', 'Gesamt');
 
-        const buyerColIdx = 4;
-        const catColIdx = 5;
-        const qtyBgIdx = showLoc ? 7 : 6;
-        const qtyTotalIdx = showLoc ? 8 : 7;
         const buyerColorsPerRow: ([number, number, number] | null)[] = [];
         const catColorsPerRow: ([number, number, number] | null)[] = [];
 
@@ -804,9 +820,9 @@ export function generateSupplierPdf(
               `${entry.item.bezeichnung1}${entry.isCompleteAssembly ? ' [Komplett-BG]' : ''}${entry.item.bezeichnung2 ? ' - ' + entry.item.bezeichnung2 : ''}`
             ),
             sanitizePdfText(entry.item.beschreibung || ''),
-            sanitizePdfText(buyer ? buyer.name : '-'),
-            sanitizePdfText(cat ? cat.name : '-'),
           ];
+          if (showBuyer) row.push(sanitizePdfText(buyer ? buyer.name : '-'));
+          row.push(sanitizePdfText(cat ? cat.name : '-'));
           if (showLoc) row.push(sanitizePdfText(entry.relativePath));
           row.push(formatQty(entry.anzahlPerAssembly), formatQty(entry.totalAnzahl));
           return row;
@@ -817,11 +833,13 @@ export function generateSupplierPdf(
             ? { cellWidth: 13, halign: 'center', fontStyle: 'bold', cellPadding: { top: 1.8, bottom: 1.8, left: 1.2, right: 1.2 } }
             : { cellWidth: 25, fontStyle: 'bold' },
           1: { cellWidth: 21, fontStyle: 'bold' },
-          [buyerColIdx]: { cellWidth: 28, fontStyle: 'bold' },
-          [catColIdx]: { cellWidth: 26, fontStyle: 'bold' },
-          [qtyBgIdx]: { cellWidth: 17, halign: 'right' },
-          [qtyTotalIdx]: { cellWidth: 17, halign: 'right', fontStyle: 'bold', textColor: amberText },
+          [catColIdx]: { cellWidth: 28, fontStyle: 'bold' },
+          [qtyBgIdx]: { cellWidth: 18, halign: 'right' },
+          [qtyTotalIdx]: { cellWidth: 18, halign: 'right', fontStyle: 'bold', textColor: amberText },
         };
+        if (buyerColIdx >= 0) {
+          columnStyles[buyerColIdx] = { cellWidth: 28, fontStyle: 'bold' };
+        }
 
         runAutoTable(doc, {
           startY: cursorY,
@@ -831,8 +849,8 @@ export function generateSupplierPdf(
           theme: 'grid',
           styles: {
             font: 'helvetica',
-            fontSize: 7.4,
-            cellPadding: 1.7,
+            fontSize: 7.5,
+            cellPadding: 1.8,
             textColor: primaryDark,
             lineColor: borderLight,
             lineWidth: 0.2,
@@ -841,11 +859,11 @@ export function generateSupplierPdf(
             fillColor: [51, 65, 85],
             textColor: [255, 255, 255],
             fontStyle: 'bold',
-            fontSize: 7.4,
+            fontSize: 7.5,
           },
           columnStyles,
           didParseCell: (data) => {
-            if (data.section === 'body' && data.column.index === buyerColIdx) {
+            if (data.section === 'body' && buyerColIdx >= 0 && data.column.index === buyerColIdx) {
               const rgb = buyerColorsPerRow[data.row.index];
               data.cell.styles.textColor = rgb ?? slateMuted;
             } else if (data.section === 'body' && data.column.index === catColIdx) {
@@ -1001,7 +1019,9 @@ export function generateSupplierPdf(
 
     drawSectionHeading(
       'Gesamtstückliste (Beistellteile farblich markiert)',
-      `Darstellung: ${flatRows.length} Positionen | Farblich markierte Zeilen (gelb/amber) sind Beistellteile inkl. Beschaffungszuordnung.`
+      options.includeBuyerColumn
+        ? `Darstellung: ${flatRows.length} Positionen | Farblich markierte Zeilen (gelb/amber) sind Beistellteile inkl. Beschaffungszuordnung.`
+        : `Darstellung: ${flatRows.length} Positionen | Farblich markierte Zeilen (gelb/amber) werden als Beistellteile beigestellt.`
     );
 
     const beistellRowIndices = new Set<number>();
@@ -1014,9 +1034,10 @@ export function generateSupplierPdf(
       else if (row.coveredByBeistellAncestor) coveredByBgRowIndices.add(idx);
       else if (row.hasBeistellteilDescendant) hasChildBeistellIndices.add(idx);
 
-      const buyer = isB
-        ? getBuyerById(ctx.beistellConfig, getItemBuyerId(row.item, ctx.beistellConfig))
-        : null;
+      const buyer =
+        isB && options.includeBuyerColumn
+          ? getBuyerById(ctx.beistellConfig, getItemBuyerId(row.item, ctx.beistellConfig))
+          : null;
 
       const indent = row.item.depth > 1 ? '  '.repeat(row.item.depth - 1) + '|- ' : '';
       const baseTag = row.hasVisibleChildren ? 'BEISTELL-BG' : 'BEISTELLTEIL';
@@ -1053,7 +1074,7 @@ export function generateSupplierPdf(
           'Bezeichnung 1',
           'Bezeichnung 2',
           'Beschreibung',
-          'Status / Einkäufer',
+          options.includeBuyerColumn ? 'Status / Einkäufer' : 'Status',
         ],
       ],
       body,
@@ -1135,6 +1156,8 @@ export function generateSupplierPdf(
     ? '_Lieferabstimmung_nach_Lieferanten.pdf'
     : isFastenerOnlyReport
       ? '_Befestigungsmaterial_Schraubenliste.pdf'
-      : '_Beistellteile_Lieferantenuebersicht.pdf';
+      : !options.includeBuyerColumn
+        ? '_Bandhersteller_Beistellteile.pdf'
+        : '_Beistellteile_Lieferantenuebersicht.pdf';
   doc.save(`${safeFileBase}${suffix}`);
 }

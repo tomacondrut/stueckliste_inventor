@@ -850,7 +850,9 @@ export function App() {
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => setPdfModalPreset(activeTab === 'fasteners' ? 'fasteners' : 'supplier')}
+              onClick={() =>
+                setPdfModalPreset(activeTab === 'fasteners' ? 'fasteners' : 'bandhersteller')
+              }
             >
               <FileDown size={15} />
               PDF Export
