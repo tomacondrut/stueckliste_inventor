@@ -15,6 +15,7 @@ import {
   FolderUp,
   Wrench,
   Users,
+  Tags,
 } from 'lucide-react';
 import type {
   ActiveViewTab,
@@ -23,6 +24,7 @@ import type {
   BeistellteilConfig,
   BomItem,
   Buyer,
+  Category,
   FastenerConfig,
   ParsedBom,
   PdfExportOptions,
@@ -31,11 +33,13 @@ import type {
 } from './types/bom';
 import {
   DEFAULT_BUYERS,
+  DEFAULT_CATEGORIES,
   DEFAULT_FASTENER_CONFIG,
   buildAggregatedBeistellteile,
   buildAggregatedFasteners,
   buildBeistellteileByAssembly,
   buildFlattenedTree,
+  buildLieferabstimmungGroups,
   createEmptyBeistellConfig,
   evaluateFilterVisibility,
   formatQty,
@@ -60,8 +64,9 @@ import { FastenersView } from './components/FastenersView';
 import { FilterModal } from './components/FilterModal';
 import { BeistellModal } from './components/BeistellModal';
 import { BuyerManagerModal } from './components/BuyerManagerModal';
+import { CategoryManagerModal } from './components/CategoryManagerModal';
 import { FastenerFilterModal } from './components/FastenerFilterModal';
-import { PdfExportModal } from './components/PdfExportModal';
+import { PdfExportModal, type PdfModalPreset } from './components/PdfExportModal';
 
 export function App() {
   const [bom, setBom] = useState<ParsedBom | null>(null);
@@ -82,14 +87,16 @@ export function App() {
   const [beistellConfig, setBeistellConfig] = useState<BeistellteilConfig>(createEmptyBeistellConfig);
   const [fastenerConfig, setFastenerConfig] = useState<FastenerConfig>(DEFAULT_FASTENER_CONFIG);
   const [activeBuyerFilter, setActiveBuyerFilter] = useState<string | null>(null);
+  const [activeCategoryFilter, setActiveCategoryFilter] = useState<string | null>(null);
   const [byAssemblySummaryLevel, setByAssemblySummaryLevel] = useState<number>(1);
 
   // Modals
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [showBeistellModal, setShowBeistellModal] = useState(false);
   const [showBuyerModal, setShowBuyerModal] = useState(false);
+  const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [showFastenerModal, setShowFastenerModal] = useState(false);
-  const [pdfModalPreset, setPdfModalPreset] = useState<'supplier' | 'fasteners' | null>(null);
+  const [pdfModalPreset, setPdfModalPreset] = useState<PdfModalPreset | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const configInputRef = useRef<HTMLInputElement | null>(null);
@@ -109,6 +116,7 @@ export function App() {
 
     const restored = loadProjectState(parsed.fileName);
     setActiveBuyerFilter(null);
+    setActiveCategoryFilter(null);
     setByAssemblySummaryLevel(1);
     if (restored) {
       setIncludeDoc(restored.includeDoc);
@@ -135,6 +143,13 @@ export function App() {
             '75501': 'buyer_zwischenlieferant',
             '79100': 'buyer_zukauf_wir',
             '79110': 'buyer_zukauf_wir',
+          },
+          categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
+          categoryAssignments: {
+            '78900': 'cat_emsr',
+            '75501': 'cat_mechanik',
+            '79100': 'cat_emsr',
+            '79110': 'cat_emsr',
           },
         });
       } else {
@@ -291,6 +306,11 @@ export function App() {
     [activeBuyerFilter]
   );
 
+  const activeCategoryFilterArray = useMemo(
+    () => (activeCategoryFilter ? [activeCategoryFilter] : null),
+    [activeCategoryFilter]
+  );
+
   const aggregatedBeistellteile = useMemo(() => {
     if (!bom) return [];
     return buildAggregatedBeistellteile(
@@ -298,9 +318,17 @@ export function App() {
       beistellConfig,
       includeDoc,
       sortMode,
-      activeBuyerFilterArray
+      activeBuyerFilterArray,
+      activeCategoryFilterArray
     );
-  }, [bom, beistellConfig, includeDoc, sortMode, activeBuyerFilterArray]);
+  }, [
+    bom,
+    beistellConfig,
+    includeDoc,
+    sortMode,
+    activeBuyerFilterArray,
+    activeCategoryFilterArray,
+  ]);
 
   const byAssemblyBeistellteile = useMemo(() => {
     if (!bom) return [];
@@ -310,7 +338,8 @@ export function App() {
       includeDoc,
       sortMode,
       byAssemblySummaryLevel,
-      activeBuyerFilterArray
+      activeBuyerFilterArray,
+      activeCategoryFilterArray
     );
   }, [
     bom,
@@ -319,13 +348,34 @@ export function App() {
     sortMode,
     byAssemblySummaryLevel,
     activeBuyerFilterArray,
+    activeCategoryFilterArray,
   ]);
+
+  const lieferabstimmungGroups = useMemo(() => {
+    if (!bom) return [];
+    return buildLieferabstimmungGroups(bom, beistellConfig, includeDoc, sortMode, true, null, null);
+  }, [bom, beistellConfig, includeDoc, sortMode]);
+
+  const lieferabstimmungPartsCount = useMemo(
+    () => lieferabstimmungGroups.reduce((s, g) => s + g.uniquePartsCount, 0),
+    [lieferabstimmungGroups]
+  );
 
   const buyerAssignmentCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const item of allAggregatedBeistellteile) {
       if (item.buyerId) {
         counts[item.buyerId] = (counts[item.buyerId] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [allAggregatedBeistellteile]);
+
+  const categoryAssignmentCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const item of allAggregatedBeistellteile) {
+      if (item.categoryId) {
+        counts[item.categoryId] = (counts[item.categoryId] ?? 0) + 1;
       }
     }
     return counts;
@@ -419,18 +469,25 @@ export function App() {
   );
 
   const handleBatchSetParts = useCallback(
-    (bauteilnummern: string[], enabled: boolean, buyerId?: string | null) => {
+    (
+      bauteilnummern: string[],
+      enabled: boolean,
+      buyerId?: string | null,
+      categoryId?: string | null
+    ) => {
       setBeistellConfig((prev) => {
         const suppliedPN = new Set(prev.suppliedPartNumbers);
         const suppliedPos = new Set(prev.suppliedPositions);
         const excludedPos = new Set(prev.excludedPositions);
-        const nextAssignments = { ...prev.buyerAssignments };
+        const nextBuyerAssignments = { ...prev.buyerAssignments };
+        const nextCatAssignments = { ...prev.categoryAssignments };
         const targetSet = new Set(bauteilnummern);
 
         for (const bn of targetSet) {
           if (enabled) {
             suppliedPN.add(bn);
-            if (buyerId) nextAssignments[bn] = buyerId;
+            if (buyerId) nextBuyerAssignments[bn] = buyerId;
+            if (categoryId) nextCatAssignments[bn] = categoryId;
           } else {
             suppliedPN.delete(bn);
           }
@@ -450,7 +507,8 @@ export function App() {
           suppliedPartNumbers: Array.from(suppliedPN),
           suppliedPositions: Array.from(suppliedPos),
           excludedPositions: Array.from(excludedPos),
-          buyerAssignments: nextAssignments,
+          buyerAssignments: nextBuyerAssignments,
+          categoryAssignments: nextCatAssignments,
         };
       });
     },
@@ -458,11 +516,17 @@ export function App() {
   );
 
   const handleBatchSetPositions = useCallback(
-    (items: BomItem[], enabled: boolean, buyerId?: string | null) => {
+    (
+      items: BomItem[],
+      enabled: boolean,
+      buyerId?: string | null,
+      categoryId?: string | null
+    ) => {
       setBeistellConfig((prev) => {
         const suppliedPos = new Set(prev.suppliedPositions);
         const excludedPos = new Set(prev.excludedPositions);
-        const nextAssignments = { ...prev.buyerAssignments };
+        const nextBuyerAssignments = { ...prev.buyerAssignments };
+        const nextCatAssignments = { ...prev.categoryAssignments };
 
         for (const item of items) {
           const isGlobal =
@@ -470,7 +534,8 @@ export function App() {
           if (enabled) {
             excludedPos.delete(item.id);
             if (!isGlobal) suppliedPos.add(item.id);
-            if (buyerId) nextAssignments[item.id] = buyerId;
+            if (buyerId) nextBuyerAssignments[item.id] = buyerId;
+            if (categoryId) nextCatAssignments[item.id] = categoryId;
           } else {
             suppliedPos.delete(item.id);
             if (isGlobal) excludedPos.add(item.id);
@@ -481,7 +546,8 @@ export function App() {
           ...prev,
           suppliedPositions: Array.from(suppliedPos),
           excludedPositions: Array.from(excludedPos),
-          buyerAssignments: nextAssignments,
+          buyerAssignments: nextBuyerAssignments,
+          categoryAssignments: nextCatAssignments,
         };
       });
     },
@@ -539,6 +605,76 @@ export function App() {
     });
     setActiveBuyerFilter((prev) => (prev === buyerId ? null : prev));
   }, []);
+
+  const handleAssignCategoryKey = useCallback((key: string, categoryId: string | null) => {
+    setBeistellConfig((prev) => {
+      const next = { ...prev.categoryAssignments };
+      if (categoryId) next[key] = categoryId;
+      else delete next[key];
+      return { ...prev, categoryAssignments: next };
+    });
+  }, []);
+
+  const handleAssignCategoryFromTable = useCallback(
+    (item: BomItem, categoryId: string | null) => {
+      const key = beistellAssignScope === 'part' && item.bauteilnummer ? item.bauteilnummer : item.id;
+      setBeistellConfig((prev) => {
+        const next = { ...prev.categoryAssignments };
+        if (categoryId) next[key] = categoryId;
+        else delete next[key];
+        if (key === item.bauteilnummer && next[item.id] !== undefined) {
+          delete next[item.id];
+        }
+        return { ...prev, categoryAssignments: next };
+      });
+    },
+    [beistellAssignScope]
+  );
+
+  const handleAddCategory = useCallback((category: Category) => {
+    setBeistellConfig((prev) => ({ ...prev, categories: [...prev.categories, category] }));
+  }, []);
+
+  const handleUpdateCategory = useCallback((category: Category) => {
+    setBeistellConfig((prev) => ({
+      ...prev,
+      categories: prev.categories.map((c) => (c.id === category.id ? category : c)),
+    }));
+  }, []);
+
+  const handleDeleteCategory = useCallback((categoryId: string) => {
+    setBeistellConfig((prev) => {
+      const nextAssignments: Record<string, string> = {};
+      for (const [k, v] of Object.entries(prev.categoryAssignments)) {
+        if (v !== categoryId) nextAssignments[k] = v;
+      }
+      return {
+        ...prev,
+        categories: prev.categories.filter((c) => c.id !== categoryId),
+        categoryAssignments: nextAssignments,
+      };
+    });
+    setActiveCategoryFilter((prev) => (prev === categoryId ? null : prev));
+  }, []);
+
+  const handleAssignAllFastenersToBeistellteile = useCallback(
+    (buyerId: string | null, categoryId: string | null) => {
+      const partNumbers = aggregatedFasteners
+        .map((f) => f.bauteilnummer)
+        .filter((bn) => bn.length > 0);
+      const noPartItems = aggregatedFasteners
+        .filter((f) => !f.bauteilnummer)
+        .flatMap((f) => f.usages.map((u) => u.item));
+
+      if (partNumbers.length > 0) {
+        handleBatchSetParts(partNumbers, true, buyerId, categoryId);
+      }
+      if (noPartItems.length > 0) {
+        handleBatchSetPositions(noPartItems, true, buyerId, categoryId);
+      }
+    },
+    [aggregatedFasteners, handleBatchSetParts, handleBatchSetPositions]
+  );
 
   const handleRemoveAssemblyEntry = useCallback(
     (entry: AssemblyBeistellEntry) => {
@@ -704,11 +840,20 @@ export function App() {
             </button>
             <button
               type="button"
+              className="btn btn-dark-ghost btn-sm"
+              onClick={() => setPdfModalPreset('lieferabstimmung')}
+              title="Einzelteile ohne Baugruppen getrennt nach Lieferanten exportieren"
+            >
+              <FileDown size={14} />
+              Lieferabstimmung PDF
+            </button>
+            <button
+              type="button"
               className="btn btn-primary"
               onClick={() => setPdfModalPreset(activeTab === 'fasteners' ? 'fasteners' : 'supplier')}
             >
               <FileDown size={15} />
-              PDF Export (Lieferant)
+              PDF Export
             </button>
           </div>
         )}
@@ -868,6 +1013,17 @@ export function App() {
 
               <button
                 type="button"
+                className="btn"
+                onClick={() => setShowCategoryModal(true)}
+                title="Kategorien für Beistellteile definieren (z.B. EMSR-Technik, Bandzubehör)"
+              >
+                <Tags size={15} color="#7c3aed" />
+                Kategorien
+                <span className="badge-count subtle">{beistellConfig.categories.length}</span>
+              </button>
+
+              <button
+                type="button"
                 className="btn btn-amber"
                 onClick={() => setShowBeistellModal(true)}
               >
@@ -978,6 +1134,7 @@ export function App() {
               onToggleExpand={handleToggleExpand}
               onToggleBeistellteil={handleToggleBeistellFromTable}
               onAssignBuyer={handleAssignBuyerFromTable}
+              onAssignCategory={handleAssignCategoryFromTable}
               extraHeaders={bom.extraHeaders}
             />
           )}
@@ -987,14 +1144,19 @@ export function App() {
               items={aggregatedBeistellteile}
               allItemsForCounts={allAggregatedBeistellteile}
               buyers={beistellConfig.buyers}
+              categories={beistellConfig.categories}
               activeBuyerFilter={activeBuyerFilter}
+              activeCategoryFilter={activeCategoryFilter}
               onChangeBuyerFilter={setActiveBuyerFilter}
+              onChangeCategoryFilter={setActiveCategoryFilter}
               onAssignBuyer={handleAssignBuyerKey}
+              onAssignCategory={handleAssignCategoryKey}
               affectedAssembliesCount={byAssemblyBeistellteile.length}
               onUpdateNote={handleUpdateNote}
               onRemoveAggregated={handleRemoveAggregated}
               onOpenBeistellModal={() => setShowBeistellModal(true)}
               onOpenBuyerManager={() => setShowBuyerModal(true)}
+              onOpenCategoryManager={() => setShowCategoryModal(true)}
             />
           )}
 
@@ -1003,15 +1165,20 @@ export function App() {
               groups={byAssemblyBeistellteile}
               hasAnyBeistellteile={allAggregatedBeistellteile.length > 0}
               buyers={beistellConfig.buyers}
+              categories={beistellConfig.categories}
               activeBuyerFilter={activeBuyerFilter}
+              activeCategoryFilter={activeCategoryFilter}
               onChangeBuyerFilter={setActiveBuyerFilter}
+              onChangeCategoryFilter={setActiveCategoryFilter}
               summaryLevel={byAssemblySummaryLevel}
               maxSummaryLevel={maxSliderDepth}
               onChangeSummaryLevel={setByAssemblySummaryLevel}
               onAssignBuyer={handleAssignBuyerKey}
+              onAssignCategory={handleAssignCategoryKey}
               onRemoveEntry={handleRemoveAssemblyEntry}
               onOpenBeistellModal={() => setShowBeistellModal(true)}
               onOpenBuyerManager={() => setShowBuyerModal(true)}
+              onOpenCategoryManager={() => setShowCategoryModal(true)}
             />
           )}
 
@@ -1019,6 +1186,8 @@ export function App() {
             <FastenersView
               items={aggregatedFasteners}
               fastenerConfig={fastenerConfig}
+              buyers={beistellConfig.buyers}
+              categories={beistellConfig.categories}
               onChangeScopeMode={(mode) =>
                 setFastenerConfig((prev) => ({ ...prev, scopeMode: mode }))
               }
@@ -1030,6 +1199,7 @@ export function App() {
               }
               onOpenFilterModal={() => setShowFastenerModal(true)}
               onExportFastenersPdf={() => setPdfModalPreset('fasteners')}
+              onAssignAllToBeistellteile={handleAssignAllFastenersToBeistellteile}
             />
           )}
         </main>
@@ -1059,8 +1229,10 @@ export function App() {
           onBatchSetParts={handleBatchSetParts}
           onBatchSetPositions={handleBatchSetPositions}
           onAssignBuyer={handleAssignBuyerKey}
+          onAssignCategory={handleAssignCategoryKey}
           onUpdateNote={handleUpdateNote}
           onOpenBuyerManager={() => setShowBuyerModal(true)}
+          onOpenCategoryManager={() => setShowCategoryModal(true)}
           onClearAll={() =>
             setBeistellConfig((prev) => ({
               ...prev,
@@ -1084,6 +1256,17 @@ export function App() {
         />
       )}
 
+      {bom && showCategoryModal && (
+        <CategoryManagerModal
+          categories={beistellConfig.categories}
+          assignmentCounts={categoryAssignmentCounts}
+          onAddCategory={handleAddCategory}
+          onUpdateCategory={handleUpdateCategory}
+          onDeleteCategory={handleDeleteCategory}
+          onClose={() => setShowCategoryModal(false)}
+        />
+      )}
+
       {bom && showFastenerModal && (
         <FastenerFilterModal
           bom={bom}
@@ -1099,9 +1282,12 @@ export function App() {
           defaultProjectTitle={bom.fileName}
           aggregatedCount={allAggregatedBeistellteile.length}
           assemblyGroupsCount={byAssemblyBeistellteile.length}
+          lieferabstimmungSuppliersCount={lieferabstimmungGroups.length}
+          lieferabstimmungPartsCount={lieferabstimmungPartsCount}
           fastenersCount={aggregatedFasteners.length}
           fastenerScopeMode={fastenerConfig.scopeMode}
           buyers={beistellConfig.buyers}
+          categories={beistellConfig.categories}
           defaultSummaryLevel={byAssemblySummaryLevel}
           maxSummaryLevel={maxSliderDepth}
           preset={pdfModalPreset}

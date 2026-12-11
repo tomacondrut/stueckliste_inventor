@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Wrench,
   SlidersHorizontal,
@@ -7,8 +7,15 @@ import {
   Layers,
   RotateCcw,
   X,
+  PackageCheck,
 } from 'lucide-react';
-import type { AggregatedFastener, FastenerConfig, FastenerScopeMode } from '../types/bom';
+import type {
+  AggregatedFastener,
+  Buyer,
+  Category,
+  FastenerConfig,
+  FastenerScopeMode,
+} from '../types/bom';
 import { formatQty } from '../utils/bomParser';
 import { useColumnWidths, type ColumnDef } from '../hooks/useColumnWidths';
 import { ResizableTh } from './ResizableTh';
@@ -16,20 +23,34 @@ import { ResizableTh } from './ResizableTh';
 interface FastenersViewProps {
   items: AggregatedFastener[];
   fastenerConfig: FastenerConfig;
+  buyers: Buyer[];
+  categories: Category[];
   onChangeScopeMode: (mode: FastenerScopeMode) => void;
   onRemoveKeyword: (kw: string) => void;
   onOpenFilterModal: () => void;
   onExportFastenersPdf: () => void;
+  onAssignAllToBeistellteile: (buyerId: string | null, categoryId: string | null) => void;
 }
 
 export const FastenersView: React.FC<FastenersViewProps> = ({
   items,
   fastenerConfig,
+  buyers,
+  categories,
   onChangeScopeMode,
   onRemoveKeyword,
   onOpenFilterModal,
   onExportFastenersPdf,
+  onAssignAllToBeistellteile,
 }) => {
+  const defaultFastenerBuyer =
+    buyers.find((b) => b.name.toLowerCase().includes('zwischen'))?.id ?? buyers[0]?.id ?? '';
+  const defaultFastenerCat =
+    categories.find((c) => c.name.toLowerCase().includes('befestig'))?.id ?? categories[0]?.id ?? '';
+
+  const [targetBuyerId, setTargetBuyerId] = useState<string>(defaultFastenerBuyer);
+  const [targetCategoryId, setTargetCategoryId] = useState<string>(defaultFastenerCat);
+  const [assignedFeedback, setAssignedFeedback] = useState<string | null>(null);
   const columns: ColumnDef[] = useMemo(
     () => [
       { id: 'pos', defaultWidth: 58, minWidth: 44 },
@@ -137,6 +158,71 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
             </span>
           )}
         </div>
+
+        {/* 1-click handoff to Beistellteile + Einkäufer + Kategorie for Lieferabstimmung */}
+        {items.length > 0 && (
+          <div
+            className="toolbar-row"
+            style={{
+              paddingTop: 8,
+              borderTop: '1px dashed var(--border)',
+              justifyContent: 'space-between',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-secondary)' }}>
+                Für Lieferabstimmung übernehmen:
+              </span>
+              <select
+                className="select-input"
+                style={{ fontSize: 12, padding: '4px 8px' }}
+                value={targetBuyerId}
+                onChange={(e) => setTargetBuyerId(e.target.value)}
+                title="Einkäufer / Lieferant für dieses Befestigungsmaterial"
+              >
+                <option value="">— Einkäufer wählen —</option>
+                {buyers.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    Einkäufer: {b.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="select-input"
+                style={{ fontSize: 12, padding: '4px 8px' }}
+                value={targetCategoryId}
+                onChange={(e) => setTargetCategoryId(e.target.value)}
+                title="Kategorie für dieses Befestigungsmaterial"
+              >
+                <option value="">— Kategorie wählen —</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    Kategorie: {c.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn btn-sm btn-amber"
+                onClick={() => {
+                  onAssignAllToBeistellteile(targetBuyerId || null, targetCategoryId || null);
+                  setAssignedFeedback(
+                    `${items.length} Befestigungsartikel als Beistellteile zugewiesen.`
+                  );
+                  setTimeout(() => setAssignedFeedback(null), 4000);
+                }}
+              >
+                <PackageCheck size={13} />
+                Alle {items.length} Artikel zu Beistellteilen zuweisen
+              </button>
+            </div>
+            {assignedFeedback && (
+              <span style={{ fontSize: 12, fontWeight: 600, color: '#166534' }}>
+                ✓ {assignedFeedback}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* KPIs */}

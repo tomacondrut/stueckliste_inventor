@@ -1,7 +1,17 @@
 import React, { useMemo } from 'react';
-import { PackageCheck, Trash2, PlusCircle, MapPin, Info, Layers, RotateCcw, Users } from 'lucide-react';
-import type { AggregatedBeistellteil, Buyer } from '../types/bom';
-import { UNASSIGNED_BUYER_ID, formatQty } from '../utils/bomParser';
+import {
+  PackageCheck,
+  Trash2,
+  PlusCircle,
+  MapPin,
+  Info,
+  Layers,
+  RotateCcw,
+  Users,
+  Tags,
+} from 'lucide-react';
+import type { AggregatedBeistellteil, Buyer, Category } from '../types/bom';
+import { UNASSIGNED_BUYER_ID, UNASSIGNED_CATEGORY_ID, formatQty } from '../utils/bomParser';
 import { useColumnWidths, type ColumnDef } from '../hooks/useColumnWidths';
 import { ResizableTh } from './ResizableTh';
 
@@ -9,41 +19,52 @@ interface BeistellAggregatedViewProps {
   items: AggregatedBeistellteil[];
   allItemsForCounts: AggregatedBeistellteil[];
   buyers: Buyer[];
+  categories: Category[];
   activeBuyerFilter: string | null;
+  activeCategoryFilter: string | null;
   onChangeBuyerFilter: (buyerId: string | null) => void;
+  onChangeCategoryFilter: (categoryId: string | null) => void;
   onAssignBuyer: (keyOrPartNumber: string, buyerId: string | null) => void;
+  onAssignCategory: (keyOrPartNumber: string, categoryId: string | null) => void;
   affectedAssembliesCount: number;
   onUpdateNote: (keyOrPartNumber: string, note: string) => void;
   onRemoveAggregated: (agg: AggregatedBeistellteil) => void;
   onOpenBeistellModal: () => void;
   onOpenBuyerManager: () => void;
+  onOpenCategoryManager: () => void;
 }
 
 export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
   items,
   allItemsForCounts,
   buyers,
+  categories,
   activeBuyerFilter,
+  activeCategoryFilter,
   onChangeBuyerFilter,
+  onChangeCategoryFilter,
   onAssignBuyer,
+  onAssignCategory,
   affectedAssembliesCount,
   onUpdateNote,
   onRemoveAggregated,
   onOpenBeistellModal,
   onOpenBuyerManager,
+  onOpenCategoryManager,
 }) => {
   const columns: ColumnDef[] = useMemo(
     () => [
-      { id: 'pos', defaultWidth: 54, minWidth: 42 },
-      { id: 'bn', defaultWidth: 125, minWidth: 85 },
-      { id: 'bez1', defaultWidth: 195, minWidth: 100 },
-      { id: 'bez2', defaultWidth: 165, minWidth: 95 },
-      { id: 'beschr', defaultWidth: 165, minWidth: 95 },
-      { id: 'buyer', defaultWidth: 175, minWidth: 115 },
-      { id: 'gesamt', defaultWidth: 102, minWidth: 75 },
-      { id: 'usages', defaultWidth: 340, minWidth: 150 },
-      { id: 'note', defaultWidth: 170, minWidth: 100 },
-      { id: 'actions', defaultWidth: 50, minWidth: 42 },
+      { id: 'pos', defaultWidth: 52, minWidth: 42 },
+      { id: 'bn', defaultWidth: 120, minWidth: 85 },
+      { id: 'bez1', defaultWidth: 185, minWidth: 100 },
+      { id: 'bez2', defaultWidth: 155, minWidth: 95 },
+      { id: 'beschr', defaultWidth: 155, minWidth: 95 },
+      { id: 'buyer', defaultWidth: 165, minWidth: 110 },
+      { id: 'category', defaultWidth: 160, minWidth: 110 },
+      { id: 'gesamt', defaultWidth: 98, minWidth: 75 },
+      { id: 'usages', defaultWidth: 320, minWidth: 150 },
+      { id: 'note', defaultWidth: 160, minWidth: 100 },
+      { id: 'actions', defaultWidth: 48, minWidth: 42 },
     ],
     []
   );
@@ -70,6 +91,16 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
     }
     return counts;
   }, [allItemsForCounts, buyers]);
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { [UNASSIGNED_CATEGORY_ID]: 0 };
+    for (const c of categories) counts[c.id] = 0;
+    for (const it of allItemsForCounts) {
+      if (it.categoryId && counts[it.categoryId] !== undefined) counts[it.categoryId] += 1;
+      else counts[UNASSIGNED_CATEGORY_ID] += 1;
+    }
+    return counts;
+  }, [allItemsForCounts, categories]);
 
   if (allItemsForCounts.length === 0) {
     return (
@@ -142,9 +173,71 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
               Nicht zugewiesen ({buyerCounts[UNASSIGNED_BUYER_ID] ?? 0})
             </button>
           </div>
-          <button type="button" className="btn btn-sm" onClick={onOpenBuyerManager}>
-            <Users size={13} color="#2563eb" />
-            Einkäufer definieren
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-sm" onClick={onOpenBuyerManager}>
+              <Users size={13} color="#2563eb" />
+              Einkäufer definieren
+            </button>
+            <button type="button" className="btn btn-sm" onClick={onOpenCategoryManager}>
+              <Tags size={13} color="#7c3aed" />
+              Kategorien definieren
+            </button>
+          </div>
+        </div>
+
+        {/* Category filter bar */}
+        <div
+          className="buyer-filter-bar"
+          style={{ paddingTop: 6, borderTop: '1px dashed var(--border)' }}
+        >
+          <span
+            style={{
+              fontSize: 12,
+              fontWeight: 700,
+              color: 'var(--ink-secondary)',
+              marginRight: 4,
+            }}
+          >
+            Kategorie-Filter:
+          </span>
+          <button
+            type="button"
+            className={`buyer-filter-pill ${activeCategoryFilter === null ? 'active' : ''}`}
+            onClick={() => onChangeCategoryFilter(null)}
+          >
+            Alle ({allItemsForCounts.length})
+          </button>
+          {categories.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              className={`buyer-filter-pill ${activeCategoryFilter === cat.id ? 'active' : ''}`}
+              style={
+                activeCategoryFilter === cat.id
+                  ? { background: cat.color, borderColor: cat.color, color: '#fff' }
+                  : undefined
+              }
+              onClick={() =>
+                onChangeCategoryFilter(activeCategoryFilter === cat.id ? null : cat.id)
+              }
+            >
+              <span
+                className="buyer-color-dot"
+                style={{ background: activeCategoryFilter === cat.id ? '#fff' : cat.color }}
+              />
+              {cat.name} ({categoryCounts[cat.id] ?? 0})
+            </button>
+          ))}
+          <button
+            type="button"
+            className={`buyer-filter-pill ${activeCategoryFilter === UNASSIGNED_CATEGORY_ID ? 'active' : ''}`}
+            onClick={() =>
+              onChangeCategoryFilter(
+                activeCategoryFilter === UNASSIGNED_CATEGORY_ID ? null : UNASSIGNED_CATEGORY_ID
+              )
+            }
+          >
+            Ohne Kategorie ({categoryCounts[UNASSIGNED_CATEGORY_ID] ?? 0})
           </button>
         </div>
       </div>
@@ -207,6 +300,9 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                 <ResizableTh colId="buyer" width={getWidth('buyer')} onStartResize={startResize} onResetColumn={resetColumn}>
                   Einkäufer / Beschaffung
                 </ResizableTh>
+                <ResizableTh colId="category" width={getWidth('category')} onStartResize={startResize} onResetColumn={resetColumn}>
+                  Kategorie
+                </ResizableTh>
                 <ResizableTh
                   colId="gesamt"
                   width={getWidth('gesamt')}
@@ -229,6 +325,7 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
               {items.map((agg, index) => {
                 const assignKey = agg.bauteilnummer || agg.usages[0]?.item.id || agg.key;
                 const assignedBuyer = buyers.find((b) => b.id === agg.buyerId) ?? null;
+                const assignedCategory = categories.find((c) => c.id === agg.categoryId) ?? null;
                 return (
                   <tr key={agg.key}>
                     <td className="mono" style={{ color: 'var(--ink-muted)' }}>
@@ -270,6 +367,25 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                         {buyers.map((b) => (
                           <option key={b.id} value={b.id} style={{ color: '#0f172a' }}>
                             {b.name}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        className="buyer-select"
+                        style={{
+                          width: '100%',
+                          borderColor: assignedCategory ? assignedCategory.color : undefined,
+                          color: assignedCategory ? assignedCategory.color : 'var(--ink-muted)',
+                        }}
+                        value={agg.categoryId || ''}
+                        onChange={(e) => onAssignCategory(assignKey, e.target.value || null)}
+                      >
+                        <option value="">— keine —</option>
+                        {categories.map((c) => (
+                          <option key={c.id} value={c.id} style={{ color: '#0f172a' }}>
+                            {c.name}
                           </option>
                         ))}
                       </select>

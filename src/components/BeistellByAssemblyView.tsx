@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
-import { Layers, PackageCheck, PlusCircle, Trash2, RotateCcw, Users } from 'lucide-react';
-import type { AssemblyBeistellEntry, AssemblyBeistellGroup, Buyer } from '../types/bom';
-import { UNASSIGNED_BUYER_ID, formatQty } from '../utils/bomParser';
+import { Layers, PackageCheck, PlusCircle, Trash2, RotateCcw, Users, Tags } from 'lucide-react';
+import type { AssemblyBeistellEntry, AssemblyBeistellGroup, Buyer, Category } from '../types/bom';
+import { UNASSIGNED_BUYER_ID, UNASSIGNED_CATEGORY_ID, formatQty } from '../utils/bomParser';
 import { useColumnWidths, type ColumnDef } from '../hooks/useColumnWidths';
 import { ResizableTh } from './ResizableTh';
 
@@ -9,43 +9,54 @@ interface BeistellByAssemblyViewProps {
   groups: AssemblyBeistellGroup[];
   hasAnyBeistellteile: boolean;
   buyers: Buyer[];
+  categories: Category[];
   activeBuyerFilter: string | null;
+  activeCategoryFilter: string | null;
   onChangeBuyerFilter: (buyerId: string | null) => void;
+  onChangeCategoryFilter: (categoryId: string | null) => void;
   summaryLevel: number;
   maxSummaryLevel: number;
   onChangeSummaryLevel: (level: number) => void;
   onAssignBuyer: (keyOrPartNumber: string, buyerId: string | null) => void;
+  onAssignCategory: (keyOrPartNumber: string, categoryId: string | null) => void;
   onRemoveEntry: (entry: AssemblyBeistellEntry) => void;
   onOpenBeistellModal: () => void;
   onOpenBuyerManager: () => void;
+  onOpenCategoryManager: () => void;
 }
 
 export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
   groups,
   hasAnyBeistellteile,
   buyers,
+  categories,
   activeBuyerFilter,
+  activeCategoryFilter,
   onChangeBuyerFilter,
+  onChangeCategoryFilter,
   summaryLevel,
   maxSummaryLevel,
   onChangeSummaryLevel,
   onAssignBuyer,
+  onAssignCategory,
   onRemoveEntry,
   onOpenBeistellModal,
   onOpenBuyerManager,
+  onOpenCategoryManager,
 }) => {
   const columns: ColumnDef[] = useMemo(
     () => [
-      { id: 'objekt', defaultWidth: 112, minWidth: 72 },
-      { id: 'bn', defaultWidth: 125, minWidth: 85 },
-      { id: 'bez1', defaultWidth: 195, minWidth: 100 },
-      { id: 'bez2', defaultWidth: 165, minWidth: 95 },
-      { id: 'buyer', defaultWidth: 170, minWidth: 110 },
-      { id: 'path', defaultWidth: 265, minWidth: 120 },
-      { id: 'qtyBg', defaultWidth: 96, minWidth: 70 },
-      { id: 'qtyTotal', defaultWidth: 96, minWidth: 70 },
-      { id: 'note', defaultWidth: 150, minWidth: 90 },
-      { id: 'actions', defaultWidth: 48, minWidth: 42 },
+      { id: 'objekt', defaultWidth: 108, minWidth: 72 },
+      { id: 'bn', defaultWidth: 120, minWidth: 85 },
+      { id: 'bez1', defaultWidth: 185, minWidth: 100 },
+      { id: 'bez2', defaultWidth: 155, minWidth: 95 },
+      { id: 'buyer', defaultWidth: 165, minWidth: 110 },
+      { id: 'category', defaultWidth: 160, minWidth: 110 },
+      { id: 'path', defaultWidth: 250, minWidth: 120 },
+      { id: 'qtyBg', defaultWidth: 94, minWidth: 70 },
+      { id: 'qtyTotal', defaultWidth: 94, minWidth: 70 },
+      { id: 'note', defaultWidth: 145, minWidth: 90 },
+      { id: 'actions', defaultWidth: 46, minWidth: 42 },
     ],
     []
   );
@@ -108,6 +119,10 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
               <Users size={13} color="#2563eb" />
               Einkäufer definieren
             </button>
+            <button type="button" className="btn btn-sm" onClick={onOpenCategoryManager}>
+              <Tags size={13} color="#7c3aed" />
+              Kategorien definieren
+            </button>
             <button type="button" className="btn btn-sm" onClick={resetAllColumns}>
               <RotateCcw size={12} />
               Spaltenbreiten zurücksetzen
@@ -155,6 +170,51 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
             }
           >
             Nicht zugewiesen
+          </button>
+        </div>
+
+        <div className="buyer-filter-bar" style={{ paddingTop: 6, borderTop: '1px dashed var(--border)' }}>
+          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-secondary)', marginRight: 4 }}>
+            Kategorie:
+          </span>
+          <button
+            type="button"
+            className={`buyer-filter-pill ${activeCategoryFilter === null ? 'active' : ''}`}
+            onClick={() => onChangeCategoryFilter(null)}
+          >
+            Alle
+          </button>
+          {categories.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              className={`buyer-filter-pill ${activeCategoryFilter === cat.id ? 'active' : ''}`}
+              style={
+                activeCategoryFilter === cat.id
+                  ? { background: cat.color, borderColor: cat.color, color: '#fff' }
+                  : undefined
+              }
+              onClick={() =>
+                onChangeCategoryFilter(activeCategoryFilter === cat.id ? null : cat.id)
+              }
+            >
+              <span
+                className="buyer-color-dot"
+                style={{ background: activeCategoryFilter === cat.id ? '#fff' : cat.color }}
+              />
+              {cat.name}
+            </button>
+          ))}
+          <button
+            type="button"
+            className={`buyer-filter-pill ${activeCategoryFilter === UNASSIGNED_CATEGORY_ID ? 'active' : ''}`}
+            onClick={() =>
+              onChangeCategoryFilter(
+                activeCategoryFilter === UNASSIGNED_CATEGORY_ID ? null : UNASSIGNED_CATEGORY_ID
+              )
+            }
+          >
+            Ohne Kategorie
           </button>
         </div>
       </div>
@@ -227,6 +287,9 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
                     <ResizableTh colId="buyer" width={getWidth('buyer')} onStartResize={startResize} onResetColumn={resetColumn}>
                       Einkäufer / Beschaffung
                     </ResizableTh>
+                    <ResizableTh colId="category" width={getWidth('category')} onStartResize={startResize} onResetColumn={resetColumn}>
+                      Kategorie
+                    </ResizableTh>
                     <ResizableTh colId="path" width={getWidth('path')} onStartResize={startResize} onResetColumn={resetColumn}>
                       Einbauort innerhalb der Baugruppe
                     </ResizableTh>
@@ -258,6 +321,8 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
                   {group.entries.map((entry) => {
                     const assignKey = entry.item.bauteilnummer || entry.item.id;
                     const assignedBuyer = buyers.find((b) => b.id === entry.buyerId) ?? null;
+                    const assignedCategory =
+                      categories.find((c) => c.id === entry.categoryId) ?? null;
                     return (
                       <tr key={entry.rowKey}>
                         <td className="mono" style={{ fontWeight: 600 }}>
@@ -296,6 +361,25 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
                             {buyers.map((b) => (
                               <option key={b.id} value={b.id} style={{ color: '#0f172a' }}>
                                 {b.name}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
+                          <select
+                            className="buyer-select"
+                            style={{
+                              width: '100%',
+                              borderColor: assignedCategory ? assignedCategory.color : undefined,
+                              color: assignedCategory ? assignedCategory.color : 'var(--ink-muted)',
+                            }}
+                            value={entry.categoryId || ''}
+                            onChange={(e) => onAssignCategory(assignKey, e.target.value || null)}
+                          >
+                            <option value="">— keine —</option>
+                            {categories.map((c) => (
+                              <option key={c.id} value={c.id} style={{ color: '#0f172a' }}>
+                                {c.name}
                               </option>
                             ))}
                           </select>

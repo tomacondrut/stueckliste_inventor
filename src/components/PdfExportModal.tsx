@@ -1,18 +1,23 @@
 import React, { useState } from 'react';
-import { FileDown, X, CheckCircle2, Users } from 'lucide-react';
-import type { Buyer, FastenerScopeMode, PdfExportOptions } from '../types/bom';
-import { UNASSIGNED_BUYER_ID } from '../utils/bomParser';
+import { FileDown, X, CheckCircle2, Users, Tags } from 'lucide-react';
+import type { Buyer, Category, FastenerScopeMode, PdfExportOptions } from '../types/bom';
+import { UNASSIGNED_BUYER_ID, UNASSIGNED_CATEGORY_ID } from '../utils/bomParser';
+
+export type PdfModalPreset = 'supplier' | 'lieferabstimmung' | 'fasteners';
 
 interface PdfExportModalProps {
   defaultProjectTitle: string;
   aggregatedCount: number;
   assemblyGroupsCount: number;
+  lieferabstimmungSuppliersCount: number;
+  lieferabstimmungPartsCount: number;
   fastenersCount: number;
   fastenerScopeMode: FastenerScopeMode;
   buyers: Buyer[];
+  categories: Category[];
   defaultSummaryLevel: number;
   maxSummaryLevel: number;
-  preset: 'supplier' | 'fasteners';
+  preset: PdfModalPreset;
   currentDepthSlider: number;
   activeFiltersCount: number;
   includeDoc: boolean;
@@ -24,9 +29,12 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   defaultProjectTitle,
   aggregatedCount,
   assemblyGroupsCount,
+  lieferabstimmungSuppliersCount,
+  lieferabstimmungPartsCount,
   fastenersCount,
   fastenerScopeMode,
   buyers,
+  categories,
   defaultSummaryLevel,
   maxSummaryLevel,
   preset,
@@ -37,7 +45,6 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   onClose,
 }) => {
   const todayStr = new Date().toLocaleDateString('de-DE');
-  const isFastenerPreset = preset === 'fasteners';
 
   const scopeText =
     fastenerScopeMode === 'all'
@@ -47,30 +54,55 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
         : 'Nur außerhalb Beistell-Baugruppen';
 
   const allBuyerKeys = [...buyers.map((b) => b.id), UNASSIGNED_BUYER_ID];
+  const allCategoryKeys = [...categories.map((c) => c.id), UNASSIGNED_CATEGORY_ID];
 
-  const [options, setOptions] = useState<PdfExportOptions>({
+  const buildInitialOptions = (p: PdfModalPreset): PdfExportOptions => ({
     projectTitle: defaultProjectTitle.replace(/\.xlsx?$/i, ''),
     orderNumber: '',
     supplierName: '',
     authorName: '',
     dateStr: todayStr,
-    generalNote: isFastenerPreset
-      ? `Gesamtübersicht Befestigungsmaterial (${scopeText}).`
-      : 'Alle farblich (gelb/amber) markierten Positionen sind Beistellteile mit zugeordneter Beschaffungszuständigkeit.',
+    generalNote:
+      p === 'lieferabstimmung'
+        ? 'Lieferabstimmung: Aufsummierte Einzelteile getrennt nach Lieferanten/Einkäufern (ohne Baugruppenstruktur).'
+        : p === 'fasteners'
+          ? `Gesamtübersicht Befestigungsmaterial (${scopeText}).`
+          : 'Alle farblich (gelb/amber) markierten Positionen sind Beistellteile mit zugeordneter Beschaffungszuständigkeit.',
     includeSummaryHeader: true,
-    includeAggregatedBeistell: !isFastenerPreset,
-    includeByAssemblyBeistell: !isFastenerPreset,
+    includeAggregatedBeistell: p === 'supplier',
+    includeByAssemblyBeistell: p === 'supplier',
     byAssemblySummaryLevel: defaultSummaryLevel,
-    includeInstallationLocation: true,
-    selectedBuyerIds: null, // null = alle Einkäufer
-    includeFastenersList: isFastenerPreset,
-    includeFullBomHighlighted: !isFastenerPreset,
+    includeInstallationLocation: p !== 'lieferabstimmung',
+    selectedBuyerIds: null,
+    selectedCategoryIds: null,
+    includeLieferabstimmung: p === 'lieferabstimmung',
+    lieferabstimmungExplodeAssemblies: true,
+    lieferabstimmungPageBreakPerSupplier: true,
+    includeFastenersList: p === 'fasteners',
+    includeFullBomHighlighted: p === 'supplier',
     fullBomRespectCurrentFilters: true,
     fullBomRespectCurrentDepth: false,
     orientation: 'landscape',
   });
 
+  const [activePreset, setActivePreset] = useState<PdfModalPreset>(preset);
+  const [options, setOptions] = useState<PdfExportOptions>(() => buildInitialOptions(preset));
+
+  const applyPreset = (p: PdfModalPreset) => {
+    setActivePreset(p);
+    setOptions((prev) => ({
+      ...buildInitialOptions(p),
+      projectTitle: prev.projectTitle,
+      orderNumber: prev.orderNumber,
+      supplierName: prev.supplierName,
+      authorName: prev.authorName,
+      dateStr: prev.dateStr,
+      orientation: prev.orientation,
+    }));
+  };
+
   const canExport =
+    options.includeLieferabstimmung ||
     options.includeAggregatedBeistell ||
     options.includeByAssemblyBeistell ||
     options.includeFastenersList ||
@@ -84,17 +116,32 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     options.selectedBuyerIds === null || options.selectedBuyerIds.includes(id);
 
   const toggleBuyerSelection = (id: string) => {
-    const current = options.selectedBuyerIds === null ? [...allBuyerKeys] : [...options.selectedBuyerIds];
+    const current =
+      options.selectedBuyerIds === null ? [...allBuyerKeys] : [...options.selectedBuyerIds];
     const idx = current.indexOf(id);
     if (idx >= 0) current.splice(idx, 1);
     else current.push(id);
-
-    if (current.length === allBuyerKeys.length) {
-      update('selectedBuyerIds', null);
-    } else {
-      update('selectedBuyerIds', current);
-    }
+    update('selectedBuyerIds', current.length === allBuyerKeys.length ? null : current);
   };
+
+  const isCategoryChecked = (id: string) =>
+    options.selectedCategoryIds === null || options.selectedCategoryIds.includes(id);
+
+  const toggleCategorySelection = (id: string) => {
+    const current =
+      options.selectedCategoryIds === null
+        ? [...allCategoryKeys]
+        : [...options.selectedCategoryIds];
+    const idx = current.indexOf(id);
+    if (idx >= 0) current.splice(idx, 1);
+    else current.push(id);
+    update('selectedCategoryIds', current.length === allCategoryKeys.length ? null : current);
+  };
+
+  const showBeistellFilters =
+    options.includeLieferabstimmung ||
+    options.includeAggregatedBeistell ||
+    options.includeByAssemblyBeistell;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -103,11 +150,11 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
           <div>
             <h3>
               <FileDown size={18} color="#1d4ed8" />
-              Lieferanten-PDF exportieren
+              PDF Export konfigurieren
             </h3>
             <p>
-              Erstellt eine übersichtliche PDF-Dokumentation über Beistellteile, Einkäufer-Zuordnung,
-              Aufsummierung nach Baugruppen-Ebene und Befestigungsmaterial.
+              Wählen Sie eine Vorlage (z. B. Lieferabstimmung oder Lieferanten-Übersicht) oder
+              stellen Sie die gewünschten Kapitel frei zusammen.
             </p>
           </div>
           <button type="button" className="modal-close-btn" onClick={onClose} aria-label="Schließen">
@@ -115,7 +162,40 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
           </button>
         </div>
 
-        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Export Quick Presets */}
+          <div>
+            <strong style={{ fontSize: 12.5, display: 'block', marginBottom: 6 }}>
+              Export-Vorlage (Schnellauswahl)
+            </strong>
+            <div className="scope-segmented" style={{ width: '100%' }}>
+              <button
+                type="button"
+                className={`scope-seg-btn ${activePreset === 'supplier' ? 'active' : ''}`}
+                style={{ flex: 1 }}
+                onClick={() => applyPreset('supplier')}
+              >
+                Lieferanten-Übersicht
+              </button>
+              <button
+                type="button"
+                className={`scope-seg-btn ${activePreset === 'lieferabstimmung' ? 'active' : ''}`}
+                style={{ flex: 1 }}
+                onClick={() => applyPreset('lieferabstimmung')}
+              >
+                Lieferabstimmung (nach Lieferanten)
+              </button>
+              <button
+                type="button"
+                className={`scope-seg-btn ${activePreset === 'fasteners' ? 'active' : ''}`}
+                style={{ flex: 1 }}
+                onClick={() => applyPreset('fasteners')}
+              >
+                Befestigungsmaterial
+              </button>
+            </div>
+          </div>
+
           {/* Metadata */}
           <div>
             <strong style={{ fontSize: 13, display: 'block', marginBottom: 8 }}>
@@ -142,7 +222,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                 />
               </div>
               <div className="form-field">
-                <label>Lieferant</label>
+                <label>Lieferant / Empfänger</label>
                 <input
                   type="text"
                   className="text-input"
@@ -171,7 +251,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                 />
               </div>
               <div className="form-field full">
-                <label>Allgemeiner Hinweis für den Lieferanten</label>
+                <label>Allgemeiner Hinweis</label>
                 <textarea
                   className="text-input"
                   rows={2}
@@ -182,8 +262,8 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
             </div>
           </div>
 
-          {/* Buyer Filter for Export */}
-          {(options.includeAggregatedBeistell || options.includeByAssemblyBeistell) && (
+          {/* Buyer & Category Filters */}
+          {showBeistellFilters && (
             <div
               style={{
                 padding: '10px 12px',
@@ -192,59 +272,123 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                 border: '1px solid var(--border)',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 8,
+                gap: 10,
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <strong style={{ fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <Users size={14} color="#2563eb" />
-                  Einkäufer-Filter für Beistellteile im PDF
-                </strong>
-                {options.selectedBuyerIds !== null && (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => update('selectedBuyerIds', null)}
-                  >
-                    Alle auswählen
-                  </button>
-                )}
-              </div>
-              <div className="buyer-filter-bar">
-                {buyers.map((b) => {
-                  const checked = isBuyerChecked(b.id);
-                  return (
-                    <label
-                      key={b.id}
-                      className="checkbox-pill"
-                      style={{
-                        padding: '4px 9px',
-                        fontSize: 12,
-                        borderColor: checked ? b.color : undefined,
-                        background: checked ? '#fff' : undefined,
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleBuyerSelection(b.id)}
-                      />
-                      <span className="buyer-color-dot" style={{ background: b.color }} />
-                      <span>{b.name}</span>
-                    </label>
-                  );
-                })}
-                <label
-                  className="checkbox-pill"
-                  style={{ padding: '4px 9px', fontSize: 12 }}
+              <div>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginBottom: 6,
+                  }}
                 >
-                  <input
-                    type="checkbox"
-                    checked={isBuyerChecked(UNASSIGNED_BUYER_ID)}
-                    onChange={() => toggleBuyerSelection(UNASSIGNED_BUYER_ID)}
-                  />
-                  <span>Nicht zugewiesen</span>
-                </label>
+                  <strong style={{ fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Users size={14} color="#2563eb" />
+                    Einkäufer / Lieferanten im PDF
+                  </strong>
+                  {options.selectedBuyerIds !== null && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => update('selectedBuyerIds', null)}
+                    >
+                      Alle auswählen
+                    </button>
+                  )}
+                </div>
+                <div className="buyer-filter-bar">
+                  {buyers.map((b) => {
+                    const checked = isBuyerChecked(b.id);
+                    return (
+                      <label
+                        key={b.id}
+                        className="checkbox-pill"
+                        style={{
+                          padding: '3px 8px',
+                          fontSize: 11.5,
+                          borderColor: checked ? b.color : undefined,
+                          background: checked ? '#fff' : undefined,
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleBuyerSelection(b.id)}
+                        />
+                        <span className="buyer-color-dot" style={{ background: b.color }} />
+                        <span>{b.name}</span>
+                      </label>
+                    );
+                  })}
+                  <label className="checkbox-pill" style={{ padding: '3px 8px', fontSize: 11.5 }}>
+                    <input
+                      type="checkbox"
+                      checked={isBuyerChecked(UNASSIGNED_BUYER_ID)}
+                      onChange={() => toggleBuyerSelection(UNASSIGNED_BUYER_ID)}
+                    />
+                    <span>Nicht zugewiesen</span>
+                  </label>
+                </div>
+              </div>
+
+              <div style={{ paddingTop: 8, borderTop: '1px dashed var(--border)' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginBottom: 6,
+                  }}
+                >
+                  <strong style={{ fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Tags size={14} color="#7c3aed" />
+                    Kategorien im PDF
+                  </strong>
+                  {options.selectedCategoryIds !== null && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => update('selectedCategoryIds', null)}
+                    >
+                      Alle auswählen
+                    </button>
+                  )}
+                </div>
+                <div className="buyer-filter-bar">
+                  {categories.map((c) => {
+                    const checked = isCategoryChecked(c.id);
+                    return (
+                      <label
+                        key={c.id}
+                        className="checkbox-pill"
+                        style={{
+                          padding: '3px 8px',
+                          fontSize: 11.5,
+                          borderColor: checked ? c.color : undefined,
+                          background: checked ? '#fff' : undefined,
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleCategorySelection(c.id)}
+                        />
+                        <span className="buyer-color-dot" style={{ background: c.color }} />
+                        <span>{c.name}</span>
+                      </label>
+                    );
+                  })}
+                  <label className="checkbox-pill" style={{ padding: '3px 8px', fontSize: 11.5 }}>
+                    <input
+                      type="checkbox"
+                      checked={isCategoryChecked(UNASSIGNED_CATEGORY_ID)}
+                      onChange={() => toggleCategorySelection(UNASSIGNED_CATEGORY_ID)}
+                    />
+                    <span>Ohne Kategorie</span>
+                  </label>
+                </div>
               </div>
             </div>
           )}
@@ -252,6 +396,73 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
           {/* Sections */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <strong style={{ fontSize: 13 }}>Enthaltene Kapitel im PDF</strong>
+
+            {/* NEW: Lieferabstimmung */}
+            <div
+              className={`section-check-card ${options.includeLieferabstimmung ? 'checked' : ''}`}
+              style={{ flexDirection: 'column', cursor: 'default' }}
+            >
+              <label style={{ display: 'flex', gap: 10, cursor: 'pointer', width: '100%' }}>
+                <input
+                  type="checkbox"
+                  checked={options.includeLieferabstimmung}
+                  onChange={(e) => update('includeLieferabstimmung', e.target.checked)}
+                />
+                <div>
+                  <div className="section-check-title">
+                    Lieferabstimmung – Einzelteile getrennt nach Lieferanten (
+                    {lieferabstimmungSuppliersCount} Lieferanten · {lieferabstimmungPartsCount}{' '}
+                    Einzelartikel)
+                  </div>
+                  <div className="section-check-desc">
+                    Ohne Baugruppenstruktur: Listet je Lieferant/Einkäufer getrennt alle
+                    individuellen Bauteile aufsummiert und nach Kategorien sortiert auf (Was liefert
+                    Lieferant 1, was liefert Lieferant 2 …).
+                  </div>
+                </div>
+              </label>
+
+              {options.includeLieferabstimmung && (
+                <div className="sub-options-row" style={{ paddingLeft: 26 }}>
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      fontSize: 12,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={options.lieferabstimmungExplodeAssemblies}
+                      onChange={(e) =>
+                        update('lieferabstimmungExplodeAssemblies', e.target.checked)
+                      }
+                    />
+                    Beistell-Baugruppen in ihre Einzelteile auflösen
+                  </label>
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      fontSize: 12,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={options.lieferabstimmungPageBreakPerSupplier}
+                      onChange={(e) =>
+                        update('lieferabstimmungPageBreakPerSupplier', e.target.checked)
+                      }
+                    />
+                    Jeden Lieferanten auf neuer Seite beginnen
+                  </label>
+                </div>
+              )}
+            </div>
 
             <label
               className={`section-check-card ${options.includeAggregatedBeistell ? 'checked' : ''}`}
@@ -263,11 +474,11 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
               />
               <div>
                 <div className="section-check-title">
-                  1. Beistellteile – Gesamtübersicht ({aggregatedCount} eindeutige Artikel)
+                  Beistellteile – Gesamtübersicht ({aggregatedCount} eindeutige Artikel)
                 </div>
                 <div className="section-check-desc">
-                  Gesamtheitlich über alle Baugruppen summierte Stückliste inkl. Einkäufer-Zuordnung
-                  und Gesamtmenge.
+                  Gesamtheitlich über alle Baugruppen summierte Stückliste inkl. Einkäufer,
+                  Kategorie und Gesamtmenge.
                 </div>
               </div>
             </label>
@@ -284,7 +495,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                 />
                 <div>
                   <div className="section-check-title">
-                    2. Beistellteile – Nach Baugruppen ({assemblyGroupsCount} Baugruppen)
+                    Beistellteile – Nach Baugruppen ({assemblyGroupsCount} Baugruppen)
                   </div>
                   <div className="section-check-desc">
                     Zeigt pro Baugruppe (z. B. pro Bandelement), welche Teile mitgeliefert werden –
@@ -365,7 +576,15 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
 
               {options.includeFullBomHighlighted && (
                 <div className="sub-options-row" style={{ paddingLeft: 26 }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      fontSize: 12,
+                      cursor: 'pointer',
+                    }}
+                  >
                     <input
                       type="checkbox"
                       checked={options.fullBomRespectCurrentFilters}
@@ -373,7 +592,15 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                     />
                     Aktive Filter berücksichtigen ({activeFiltersCount} aktiv)
                   </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      fontSize: 12,
+                      cursor: 'pointer',
+                    }}
+                  >
                     <input
                       type="checkbox"
                       checked={options.fullBomRespectCurrentDepth}
@@ -386,7 +613,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
             </div>
           </div>
 
-          {/* Druckoptionen: Einbauort & Seitenformat */}
+          {/* Druckoptionen */}
           <div
             style={{
               display: 'flex',

@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { PackageCheck, Search, X, CheckSquare, Square, Layers, Users } from 'lucide-react';
+import { PackageCheck, Search, X, CheckSquare, Square, Layers, Users, Tags } from 'lucide-react';
 import type { BeistellteilConfig, BomItem, ParsedBom } from '../types/bom';
 import {
   formatQty,
   getBeistellteilAncestor,
   getBeistellteilNote,
   getItemBuyerId,
+  getItemCategoryId,
   isEffectiveBeistellteil,
   isItemBeistellteil,
 } from '../utils/bomParser';
@@ -16,11 +17,23 @@ interface BeistellModalProps {
   beistellConfig: BeistellteilConfig;
   onSetPartBeistellteil: (bauteilnummer: string, enabled: boolean) => void;
   onSetPositionBeistellteil: (item: BomItem, enabled: boolean) => void;
-  onBatchSetParts: (bauteilnummern: string[], enabled: boolean, buyerId?: string | null) => void;
-  onBatchSetPositions: (items: BomItem[], enabled: boolean, buyerId?: string | null) => void;
+  onBatchSetParts: (
+    bauteilnummern: string[],
+    enabled: boolean,
+    buyerId?: string | null,
+    categoryId?: string | null
+  ) => void;
+  onBatchSetPositions: (
+    items: BomItem[],
+    enabled: boolean,
+    buyerId?: string | null,
+    categoryId?: string | null
+  ) => void;
   onAssignBuyer: (key: string, buyerId: string | null) => void;
+  onAssignCategory: (key: string, categoryId: string | null) => void;
   onUpdateNote: (key: string, note: string) => void;
   onOpenBuyerManager: () => void;
+  onOpenCategoryManager: () => void;
   onClearAll: () => void;
   onClose: () => void;
 }
@@ -49,8 +62,10 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
   onBatchSetParts,
   onBatchSetPositions,
   onAssignBuyer,
+  onAssignCategory,
   onUpdateNote,
   onOpenBuyerManager,
+  onOpenCategoryManager,
   onClearAll,
   onClose,
 }) => {
@@ -58,6 +73,7 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
   const [scope, setScope] = useState<'by_part' | 'by_position'>('by_part');
   const [onlySelectedTab, setOnlySelectedTab] = useState(false);
   const [batchBuyerId, setBatchBuyerId] = useState<string>('');
+  const [batchCategoryId, setBatchCategoryId] = useState<string>('');
 
   const visibleBomItems = useMemo(
     () => bom.items.filter((i) => includeDoc || !i.isDoc),
@@ -173,10 +189,14 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
               Lieferanten hinterlegen.
             </p>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="btn btn-sm" onClick={onOpenBuyerManager}>
               <Users size={14} color="#2563eb" />
-              Einkäufer definieren ({beistellConfig.buyers.length})
+              Einkäufer ({beistellConfig.buyers.length})
+            </button>
+            <button type="button" className="btn btn-sm" onClick={onOpenCategoryManager}>
+              <Tags size={14} color="#7c3aed" />
+              Kategorien ({beistellConfig.categories.length})
             </button>
             <button type="button" className="modal-close-btn" onClick={onClose} aria-label="Schließen">
               <X size={18} />
@@ -267,19 +287,35 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
                       </option>
                     ))}
                   </select>
+                  <select
+                    className="select-input"
+                    style={{ fontSize: 12, padding: '4px 8px' }}
+                    value={batchCategoryId}
+                    onChange={(e) => setBatchCategoryId(e.target.value)}
+                    title="Optional: Direkt diese Kategorie bei Massenauswahl zuweisen"
+                  >
+                    <option value="">Kategorie (unverändert)</option>
+                    {beistellConfig.categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        Kategorie: {c.name}
+                      </option>
+                    ))}
+                  </select>
                   <button
                     type="button"
                     className="btn btn-sm btn-amber"
                     onClick={() => {
                       const buyerVal = batchBuyerId || undefined;
+                      const catVal = batchCategoryId || undefined;
                       if (scope === 'by_part') {
                         onBatchSetParts(
                           partRows.map((r) => r.bauteilnummer),
                           true,
-                          buyerVal
+                          buyerVal,
+                          catVal
                         );
                       } else {
-                        onBatchSetPositions(positionRows, true, buyerVal);
+                        onBatchSetPositions(positionRows, true, buyerVal, catVal);
                       }
                     }}
                   >
@@ -356,27 +392,42 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
                         {[row.bezeichnung2, row.beschreibung].filter(Boolean).join(' · ')}
                       </div>
                       {row.someSelected && (
-                        <div style={{ marginTop: 6, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <div style={{ marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                           <select
                             className="buyer-select"
                             value={beistellConfig.buyerAssignments[row.bauteilnummer] || ''}
                             onChange={(e) =>
                               onAssignBuyer(row.bauteilnummer, e.target.value || null)
                             }
-                            style={{ minWidth: 190 }}
+                            style={{ minWidth: 165 }}
                           >
-                            <option value="">— Einkäufer wählen —</option>
+                            <option value="">— Einkäufer —</option>
                             {beistellConfig.buyers.map((b) => (
                               <option key={b.id} value={b.id}>
                                 {b.name}
                               </option>
                             ))}
                           </select>
+                          <select
+                            className="buyer-select"
+                            value={beistellConfig.categoryAssignments[row.bauteilnummer] || ''}
+                            onChange={(e) =>
+                              onAssignCategory(row.bauteilnummer, e.target.value || null)
+                            }
+                            style={{ minWidth: 160 }}
+                          >
+                            <option value="">— Kategorie —</option>
+                            {beistellConfig.categories.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </select>
                           <input
                             type="text"
                             className="text-input"
-                            style={{ flex: 1, minWidth: 180, padding: '4px 8px', fontSize: 12 }}
-                            placeholder="Optionaler Lieferanten-Hinweis (z.B. Anlieferung KW 14)..."
+                            style={{ flex: 1, minWidth: 150, padding: '4px 8px', fontSize: 12 }}
+                            placeholder="Optionaler Hinweis..."
                             value={beistellConfig.notes[row.bauteilnummer] || ''}
                             onChange={(e) => onUpdateNote(row.bauteilnummer, e.target.value)}
                           />
@@ -443,25 +494,38 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
                             .join(' · ')}
                         </div>
                         {selected && (
-                          <div style={{ marginTop: 6, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                          <div style={{ marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                             <select
                               className="buyer-select"
                               value={getItemBuyerId(item, beistellConfig) || ''}
                               onChange={(e) => onAssignBuyer(item.id, e.target.value || null)}
-                              style={{ minWidth: 190 }}
+                              style={{ minWidth: 165 }}
                             >
-                              <option value="">— Einkäufer wählen —</option>
+                              <option value="">— Einkäufer —</option>
                               {beistellConfig.buyers.map((b) => (
                                 <option key={b.id} value={b.id}>
                                   {b.name}
                                 </option>
                               ))}
                             </select>
+                            <select
+                              className="buyer-select"
+                              value={getItemCategoryId(item, beistellConfig) || ''}
+                              onChange={(e) => onAssignCategory(item.id, e.target.value || null)}
+                              style={{ minWidth: 160 }}
+                            >
+                              <option value="">— Kategorie —</option>
+                              {beistellConfig.categories.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
                             <input
                               type="text"
                               className="text-input"
-                              style={{ flex: 1, minWidth: 180, padding: '4px 8px', fontSize: 12 }}
-                              placeholder="Optionaler Hinweis für diese Position..."
+                              style={{ flex: 1, minWidth: 150, padding: '4px 8px', fontSize: 12 }}
+                              placeholder="Optionaler Hinweis..."
                               value={note}
                               onChange={(e) => onUpdateNote(item.id, e.target.value)}
                             />

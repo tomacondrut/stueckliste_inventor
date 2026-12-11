@@ -7,7 +7,10 @@ import type {
   BeistellteilConfig,
   BomItem,
   Buyer,
+  Category,
   FastenerConfig,
+  LieferabstimmungItem,
+  LieferabstimmungSupplierGroup,
   ParsedBom,
   SavedFilter,
   SortMode,
@@ -47,6 +50,35 @@ export const DEFAULT_BUYERS: Buyer[] = [
 
 export const UNASSIGNED_BUYER_ID = '__unassigned__';
 
+export const DEFAULT_CATEGORIES: Category[] = [
+  {
+    id: 'cat_befestigung',
+    name: 'Befestigungsmaterial',
+    color: '#0d9488',
+    description: 'Schrauben, Scheiben, Muttern, Bohrschrauben, Gewindestangen etc.',
+  },
+  {
+    id: 'cat_emsr',
+    name: 'EMSR-Technik',
+    color: '#2563eb',
+    description: 'Sensoren, Schalter, Motoren, Drehzahlwächter, Elektrotechnik',
+  },
+  {
+    id: 'cat_bandzubehoer',
+    name: 'Bandzubehör',
+    color: '#d97706',
+    description: 'Tragrollen, Folien, Abstreifer, Dichtungen, Luftanschlüsse etc.',
+  },
+  {
+    id: 'cat_mechanik',
+    name: 'Stahlbau / Mechanik',
+    color: '#475569',
+    description: 'Lager, Führungen, Bleche, Schweiß- und Mechanikteile',
+  },
+];
+
+export const UNASSIGNED_CATEGORY_ID = '__no_category__';
+
 export function createEmptyBeistellConfig(): BeistellteilConfig {
   return {
     suppliedPartNumbers: [],
@@ -55,6 +87,8 @@ export function createEmptyBeistellConfig(): BeistellteilConfig {
     notes: {},
     buyers: DEFAULT_BUYERS.map((b) => ({ ...b })),
     buyerAssignments: {},
+    categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
+    categoryAssignments: {},
   };
 }
 
@@ -74,6 +108,14 @@ export function normalizeBeistellConfig(
     buyerAssignments:
       raw.buyerAssignments && typeof raw.buyerAssignments === 'object'
         ? raw.buyerAssignments
+        : {},
+    categories:
+      Array.isArray(raw.categories) && raw.categories.length > 0
+        ? raw.categories
+        : DEFAULT_CATEGORIES.map((c) => ({ ...c })),
+    categoryAssignments:
+      raw.categoryAssignments && typeof raw.categoryAssignments === 'object'
+        ? raw.categoryAssignments
         : {},
   };
 }
@@ -101,6 +143,33 @@ export function matchesBuyerFilter(
   if (!selectedBuyerIds) return true;
   if (buyerId === null) return selectedBuyerIds.includes(UNASSIGNED_BUYER_ID);
   return selectedBuyerIds.includes(buyerId);
+}
+
+export function getItemCategoryId(item: BomItem, config: BeistellteilConfig): string | null {
+  const raw =
+    config.categoryAssignments[item.id] ??
+    (item.bauteilnummer ? config.categoryAssignments[item.bauteilnummer] : undefined) ??
+    null;
+  if (!raw) return null;
+  if (!config.categories.some((c) => c.id === raw)) return null;
+  return raw;
+}
+
+export function getCategoryById(
+  config: BeistellteilConfig,
+  categoryId: string | null
+): Category | null {
+  if (!categoryId) return null;
+  return config.categories.find((c) => c.id === categoryId) ?? null;
+}
+
+export function matchesCategoryFilter(
+  categoryId: string | null,
+  selectedCategoryIds?: string[] | null
+): boolean {
+  if (!selectedCategoryIds) return true;
+  if (categoryId === null) return selectedCategoryIds.includes(UNASSIGNED_CATEGORY_ID);
+  return selectedCategoryIds.includes(categoryId);
 }
 
 /**
@@ -713,7 +782,8 @@ export function buildAggregatedBeistellteile(
   beistellConfig: BeistellteilConfig,
   includeDoc: boolean,
   sortMode: SortMode,
-  selectedBuyerIds: string[] | null = null
+  selectedBuyerIds: string[] | null = null,
+  selectedCategoryIds: string[] | null = null
 ): AggregatedBeistellteil[] {
   const map = new Map<string, AggregatedBeistellteil>();
   const subsumedByPartKey = new Map<
@@ -743,6 +813,9 @@ export function buildAggregatedBeistellteile(
 
     const buyerId = getItemBuyerId(item, beistellConfig);
     if (!matchesBuyerFilter(buyerId, selectedBuyerIds)) continue;
+
+    const categoryId = getItemCategoryId(item, beistellConfig);
+    if (!matchesCategoryFilter(categoryId, selectedCategoryIds)) continue;
 
     const parentItem = item.parentId ? bom.byId[item.parentId] : null;
     const topItem = bom.byId[item.topLevelId] ?? item;
@@ -775,6 +848,9 @@ export function buildAggregatedBeistellteile(
       if (!existing.buyerId && buyerId) {
         existing.buyerId = buyerId;
       }
+      if (!existing.categoryId && categoryId) {
+        existing.categoryId = categoryId;
+      }
     } else {
       map.set(key, {
         key,
@@ -788,6 +864,7 @@ export function buildAggregatedBeistellteile(
         occurrencesCount: 1,
         note: getBeistellteilNote(item, beistellConfig),
         buyerId,
+        categoryId,
         usages: [usage],
         subsumedUsages: [],
         subsumedTotalAnzahl: 0,
@@ -845,7 +922,8 @@ export function buildBeistellteileByAssembly(
   includeDoc: boolean,
   sortMode: SortMode,
   summaryLevel = 0,
-  selectedBuyerIds: string[] | null = null
+  selectedBuyerIds: string[] | null = null,
+  selectedCategoryIds: string[] | null = null
 ): AssemblyBeistellGroup[] {
   const groupMap = new Map<
     string,
@@ -863,6 +941,9 @@ export function buildBeistellteileByAssembly(
 
     const buyerId = getItemBuyerId(item, beistellConfig);
     if (!matchesBuyerFilter(buyerId, selectedBuyerIds)) continue;
+
+    const categoryId = getItemCategoryId(item, beistellConfig);
+    if (!matchesCategoryFilter(categoryId, selectedCategoryIds)) continue;
 
     const hasVisibleChildren = item.childrenIds.some((cid) => {
       const c = bom.byId[cid];
@@ -929,6 +1010,7 @@ export function buildBeistellteileByAssembly(
         totalAnzahl: item.totalAnzahl,
         note: getBeistellteilNote(item, beistellConfig),
         buyerId,
+        categoryId,
       });
     } else {
       // Rollup identical parts inside the same grouping assembly
@@ -941,6 +1023,7 @@ export function buildBeistellteileByAssembly(
         if (hasVisibleChildren) existing.isCompleteAssembly = true;
         if (!existing.note) existing.note = getBeistellteilNote(item, beistellConfig);
         if (!existing.buyerId && buyerId) existing.buyerId = buyerId;
+        if (!existing.categoryId && categoryId) existing.categoryId = categoryId;
       } else {
         const entry: AssemblyBeistellEntry = {
           rowKey: `${groupAsm.id}::${partKey}`,
@@ -953,6 +1036,7 @@ export function buildBeistellteileByAssembly(
           totalAnzahl: item.totalAnzahl,
           note: getBeistellteilNote(item, beistellConfig),
           buyerId,
+          categoryId,
         };
         group.entryMap.set(partKey, entry);
         group.entries.push(entry);
@@ -1022,6 +1106,154 @@ export function buildBeistellteileByAssembly(
   });
 
   return groups;
+}
+
+/**
+ * Builds the "Lieferabstimmung" view/export:
+ * - Assemblies are NOT listed; ONLY individual leaf parts are summed across the entire BOM.
+ * - Separated cleanly by Supplier / Buyer (Lieferant 1, Lieferant 2, ...).
+ * - When `explodeAssemblies` is true, leaf parts inside a Beistell-Baugruppe are resolved as
+ *   individual parts (inheriting the assembly's buyer/category unless overridden on the leaf itself).
+ * - Within each supplier, items are ordered by Category -> Bezeichnung/Bauteilnummer.
+ */
+export function buildLieferabstimmungGroups(
+  bom: ParsedBom,
+  beistellConfig: BeistellteilConfig,
+  includeDoc: boolean,
+  sortMode: SortMode,
+  explodeAssemblies = true,
+  selectedBuyerIds: string[] | null = null,
+  selectedCategoryIds: string[] | null = null
+): LieferabstimmungSupplierGroup[] {
+  const supplierMap = new Map<string, Map<string, LieferabstimmungItem>>();
+
+  for (const item of bom.items) {
+    if (!includeDoc && item.isDoc) continue;
+
+    // Skip assemblies completely (any item that has visible children in the BOM)
+    const hasVisibleChildren = item.childrenIds.some((cid) => {
+      const c = bom.byId[cid];
+      return c && (includeDoc || !c.isDoc);
+    });
+    if (hasVisibleChildren) continue;
+
+    const directlyMarked = isItemBeistellteil(item, beistellConfig);
+    const coveringAncestor = getBeistellteilAncestor(item, bom, beistellConfig, includeDoc);
+
+    if (!directlyMarked && !(explodeAssemblies && coveringAncestor !== null)) {
+      continue;
+    }
+
+    // Resolve effective buyer & category (leaf overrides parent Beistell-BG)
+    const buyerId =
+      getItemBuyerId(item, beistellConfig) ??
+      (coveringAncestor ? getItemBuyerId(coveringAncestor, beistellConfig) : null);
+    if (!matchesBuyerFilter(buyerId, selectedBuyerIds)) continue;
+
+    const categoryId =
+      getItemCategoryId(item, beistellConfig) ??
+      (coveringAncestor ? getItemCategoryId(coveringAncestor, beistellConfig) : null);
+    if (!matchesCategoryFilter(categoryId, selectedCategoryIds)) continue;
+
+    const supplierKey = buyerId ?? UNASSIGNED_BUYER_ID;
+    let partMap = supplierMap.get(supplierKey);
+    if (!partMap) {
+      partMap = new Map<string, LieferabstimmungItem>();
+      supplierMap.set(supplierKey, partMap);
+    }
+
+    const partKey = getPartGroupKey(item);
+    const existing = partMap.get(partKey);
+    const note = getBeistellteilNote(item, beistellConfig);
+
+    if (existing) {
+      existing.totalAnzahl = roundQty(existing.totalAnzahl + item.totalAnzahl);
+      existing.occurrencesCount += 1;
+      if (!existing.categoryId && categoryId) existing.categoryId = categoryId;
+      if (!existing.note && note) existing.note = note;
+    } else {
+      partMap.set(partKey, {
+        key: partKey,
+        bauteilnummer: item.bauteilnummer,
+        bezeichnung1: item.bezeichnung1,
+        bezeichnung2: item.bezeichnung2,
+        beschreibung: item.beschreibung,
+        isDoc: item.isDoc,
+        totalAnzahl: item.totalAnzahl,
+        occurrencesCount: 1,
+        categoryId,
+        note,
+      });
+    }
+  }
+
+  // Order groups according to defined buyers order, with Unassigned last
+  const orderedKeys: string[] = [
+    ...beistellConfig.buyers.map((b) => b.id).filter((id) => supplierMap.has(id)),
+    ...(supplierMap.has(UNASSIGNED_BUYER_ID) ? [UNASSIGNED_BUYER_ID] : []),
+  ];
+
+  const categoryOrderMap = new Map<string, number>();
+  beistellConfig.categories.forEach((c, idx) => categoryOrderMap.set(c.id, idx));
+
+  return orderedKeys.map((supplierKey) => {
+    const isUnassigned = supplierKey === UNASSIGNED_BUYER_ID;
+    const buyer = isUnassigned ? null : getBuyerById(beistellConfig, supplierKey);
+    const partMap = supplierMap.get(supplierKey)!;
+    const items = Array.from(partMap.values());
+
+    // Sort by category first, then by chosen sortMode
+    items.sort((a, b) => {
+      const catOrdA = a.categoryId ? (categoryOrderMap.get(a.categoryId) ?? 999) : 1000;
+      const catOrdB = b.categoryId ? (categoryOrderMap.get(b.categoryId) ?? 999) : 1000;
+      if (catOrdA !== catOrdB) return catOrdA - catOrdB;
+
+      if (sortMode === 'partnumber_asc') {
+        return a.bauteilnummer.localeCompare(b.bauteilnummer, 'de', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+      }
+      const dir = sortMode === 'alpha_desc' ? -1 : 1;
+      const cmp = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      if (cmp !== 0) return cmp * dir;
+      return a.bauteilnummer.localeCompare(b.bauteilnummer, 'de', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+    });
+
+    // Category summary within this supplier
+    const catAgg = new Map<string, { categoryName: string; count: number; pieces: number }>();
+    for (const it of items) {
+      const cat = getCategoryById(beistellConfig, it.categoryId);
+      const catKey = cat ? cat.id : UNASSIGNED_CATEGORY_ID;
+      const catName = cat ? cat.name : 'Ohne Kategorie';
+      const ex = catAgg.get(catKey);
+      if (ex) {
+        ex.count += 1;
+        ex.pieces = roundQty(ex.pieces + it.totalAnzahl);
+      } else {
+        catAgg.set(catKey, { categoryName: catName, count: 1, pieces: it.totalAnzahl });
+      }
+    }
+
+    const totalPieces = roundQty(items.reduce((s, x) => s + x.totalAnzahl, 0));
+
+    return {
+      buyerId: buyer ? buyer.id : null,
+      buyerName: buyer ? buyer.name : 'Nicht zugewiesen',
+      buyerColor: buyer ? buyer.color : '#64748b',
+      buyerDescription: buyer?.description,
+      items,
+      totalPieces,
+      uniquePartsCount: items.length,
+      categorySummary: Array.from(catAgg.values()),
+    };
+  });
 }
 
 /**

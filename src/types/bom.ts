@@ -65,6 +65,13 @@ export interface Buyer {
   description?: string;
 }
 
+export interface Category {
+  id: string;
+  name: string;
+  color: string;
+  description?: string;
+}
+
 export interface BeistellteilConfig {
   /** Part numbers marked as Beistellteil across all occurrences */
   suppliedPartNumbers: string[];
@@ -74,10 +81,14 @@ export interface BeistellteilConfig {
   excludedPositions: string[];
   /** Optional supplier notes keyed by Bauteilnummer or item ID */
   notes: Record<string, string>;
-  /** Defined procurement buyers / responsibilities (Einkäufer) */
+  /** Defined procurement buyers / responsibilities (Einkäufer / Lieferanten) */
   buyers: Buyer[];
   /** Mapping from Bauteilnummer or item ID -> Buyer.id */
   buyerAssignments: Record<string, string>;
+  /** Defined part categories (Kategorien, e.g. Befestigungsmaterial, EMSR-Technik, Bandzubehör) */
+  categories: Category[];
+  /** Mapping from Bauteilnummer or item ID -> Category.id */
+  categoryAssignments: Record<string, string>;
 }
 
 export type ActiveViewTab =
@@ -133,6 +144,7 @@ export interface AggregatedBeistellteil {
   occurrencesCount: number;
   note: string;
   buyerId: string | null;
+  categoryId: string | null;
   usages: {
     item: BomItem;
     parentLabel: string;
@@ -166,6 +178,31 @@ export interface AssemblyBeistellEntry {
   totalAnzahl: number;
   note: string;
   buyerId: string | null;
+  categoryId: string | null;
+}
+
+export interface LieferabstimmungItem {
+  key: string;
+  bauteilnummer: string;
+  bezeichnung1: string;
+  bezeichnung2: string;
+  beschreibung: string;
+  isDoc: boolean;
+  totalAnzahl: number;
+  occurrencesCount: number;
+  categoryId: string | null;
+  note: string;
+}
+
+export interface LieferabstimmungSupplierGroup {
+  buyerId: string | null;
+  buyerName: string;
+  buyerColor: string;
+  buyerDescription?: string;
+  items: LieferabstimmungItem[];
+  totalPieces: number;
+  uniquePartsCount: number;
+  categorySummary: { categoryName: string; count: number; pieces: number }[];
 }
 
 export interface AssemblyBeistellGroup {
@@ -198,6 +235,14 @@ export interface PdfExportOptions {
   includeInstallationLocation: boolean;
   /** Optional filter of buyer IDs to include in Beistellteile export (null = all buyers) */
   selectedBuyerIds: string[] | null;
+  /** Optional filter of category IDs to include in Beistellteile export (null = all categories) */
+  selectedCategoryIds: string[] | null;
+  /** Lieferabstimmung section: individual parts summed & separated by supplier (no assemblies) */
+  includeLieferabstimmung: boolean;
+  /** Whether to explode Beistell-Baugruppen into their individual leaf parts in Lieferabstimmung */
+  lieferabstimmungExplodeAssemblies: boolean;
+  /** Start each supplier on a fresh PDF page in Lieferabstimmung */
+  lieferabstimmungPageBreakPerSupplier: boolean;
   includeFastenersList: boolean;
   includeFullBomHighlighted: boolean;
   fullBomRespectCurrentFilters: boolean;
