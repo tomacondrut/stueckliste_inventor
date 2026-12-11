@@ -123,11 +123,13 @@ export function generateSupplierPdf(
   const marginX = 12;
   const contentWidth = pageWidth - marginX * 2;
 
+  const effectiveListSort = options.listSortMode ?? ctx.sortMode;
+
   const aggregated: AggregatedBeistellteil[] = buildAggregatedBeistellteile(
     ctx.bom,
     ctx.beistellConfig,
     ctx.includeDoc,
-    ctx.sortMode,
+    effectiveListSort,
     options.selectedBuyerIds,
     options.selectedCategoryIds
   );
@@ -135,7 +137,7 @@ export function generateSupplierPdf(
     ctx.bom,
     ctx.beistellConfig,
     ctx.includeDoc,
-    ctx.sortMode,
+    effectiveListSort,
     options.byAssemblySummaryLevel,
     options.selectedBuyerIds,
     options.selectedCategoryIds
@@ -144,7 +146,7 @@ export function generateSupplierPdf(
     ctx.bom,
     ctx.beistellConfig,
     ctx.includeDoc,
-    ctx.sortMode,
+    effectiveListSort,
     options.lieferabstimmungExplodeAssemblies,
     options.selectedBuyerIds,
     options.selectedCategoryIds
@@ -154,7 +156,7 @@ export function generateSupplierPdf(
     ctx.fastenerConfig,
     ctx.beistellConfig,
     ctx.includeDoc,
-    ctx.sortMode
+    effectiveListSort
   );
 
   const totalBeistellPieces = aggregated.reduce((acc, a) => acc + a.totalAnzahl, 0);

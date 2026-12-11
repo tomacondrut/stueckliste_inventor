@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { FileDown, X, CheckCircle2, Users, Tags } from 'lucide-react';
-import type { Buyer, Category, FastenerScopeMode, PdfExportOptions } from '../types/bom';
+import type { Buyer, Category, FastenerScopeMode, PdfExportOptions, SortMode } from '../types/bom';
 import { UNASSIGNED_BUYER_ID, UNASSIGNED_CATEGORY_ID } from '../utils/bomParser';
 
 export type PdfModalPreset = 'bandhersteller' | 'supplier' | 'lieferabstimmung' | 'fasteners';
@@ -17,6 +17,7 @@ interface PdfExportModalProps {
   categories: Category[];
   defaultSummaryLevel: number;
   maxSummaryLevel: number;
+  defaultSortMode: SortMode;
   preset: PdfModalPreset;
   currentDepthSlider: number;
   activeFiltersCount: number;
@@ -37,6 +38,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   categories,
   defaultSummaryLevel,
   maxSummaryLevel,
+  defaultSortMode,
   preset,
   currentDepthSlider,
   activeFiltersCount,
@@ -76,6 +78,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     byAssemblySummaryLevel: defaultSummaryLevel,
     includeInstallationLocation: false,
     includeBuyerColumn: p !== 'bandhersteller',
+    listSortMode: defaultSortMode,
     selectedBuyerIds: null,
     selectedCategoryIds: null,
     includeLieferabstimmung: p === 'lieferabstimmung',
@@ -101,6 +104,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       authorName: prev.authorName,
       dateStr: prev.dateStr,
       orientation: prev.orientation,
+      listSortMode: prev.listSortMode,
     }));
   };
 
@@ -690,8 +694,23 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                 flexWrap: 'wrap',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <strong style={{ fontSize: 12.5 }}>Seitenformat:</strong>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: 12.5 }}>Sortierung (Listen):</strong>
+                <select
+                  className="select-input"
+                  style={{ padding: '4px 8px', fontSize: 12.5 }}
+                  value={options.listSortMode}
+                  onChange={(e) => update('listSortMode', e.target.value as SortMode)}
+                >
+                  <option value="numbering">Nummerierung (1, 1.1, 1.2…)</option>
+                  <option value="alpha_asc">Alphabetisch (A–Z)</option>
+                  <option value="alpha_desc">Alphabetisch (Z–A)</option>
+                  <option value="category_asc">Kategorie (gruppiert A–Z)</option>
+                  <option value="qty_desc">Anzahl / Gesamtmenge (absteigend)</option>
+                  <option value="qty_asc">Anzahl / Gesamtmenge (aufsteigend)</option>
+                  <option value="partnumber_asc">Bauteilnummer (aufsteigend)</option>
+                </select>
+                <strong style={{ fontSize: 12.5 }}>Format:</strong>
                 <select
                   className="select-input"
                   style={{ padding: '4px 8px', fontSize: 12.5 }}
@@ -700,7 +719,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                     update('orientation', e.target.value as 'landscape' | 'portrait')
                   }
                 >
-                  <option value="landscape">A4 Querformat (empfohlen)</option>
+                  <option value="landscape">A4 Querformat</option>
                   <option value="portrait">A4 Hochformat</option>
                 </select>
               </div>
