@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable, { type UserOptions } from 'jspdf-autotable';
+import { STAG_LOGO_ASPECT, STAG_LOGO_DATA_URL } from '../assets/stagLogoData';
 import type {
   AggregatedBeistellteil,
   AggregatedFastener,
@@ -213,61 +214,67 @@ export function generateSupplierPdf(
           )
           .join(', ') || 'Keine';
 
-  // Palette
-  const primaryDark: [number, number, number] = [15, 23, 42];
-  const accentBlue: [number, number, number] = [29, 78, 216];
+  // STAG Corporate Identity Palette (stag.net)
+  const primaryDark: [number, number, number] = [24, 23, 22]; // #181716 STAG Anthrazit
+  const stagPetrol: [number, number, number] = [0, 145, 142]; // #00918E STAG Petrol
+  const stagPetrolDark: [number, number, number] = [0, 110, 108]; // #006E6C
+  const stagPetrolSoft: [number, number, number] = [230, 245, 244]; // #E6F5F4
   const amberBg: [number, number, number] = [254, 243, 199];
   const amberText: [number, number, number] = [146, 64, 14];
   const amberBorder: [number, number, number] = [217, 119, 6];
-  const slateMuted: [number, number, number] = [100, 116, 139];
-  const borderLight: [number, number, number] = [226, 232, 240];
-  const bgSubtle: [number, number, number] = [248, 250, 252];
+  const slateMuted: [number, number, number] = [102, 107, 107];
+  const borderLight: [number, number, number] = [226, 230, 230];
+  const bgSubtle: [number, number, number] = [250, 250, 250];
 
-  let cursorY = 12;
+  let cursorY = 10;
 
-  // --- Top Header Banner ---
-  doc.setFillColor(...primaryDark);
-  doc.rect(marginX, cursorY, contentWidth, 22, 'F');
+  // --- Top Header Banner (STAG Corporate Design with Logo) ---
+  const headerH = 22;
+  doc.setFillColor(255, 255, 255);
+  doc.rect(marginX, cursorY, contentWidth, headerH, 'F');
+  // Bottom STAG Petrol signature bar
+  doc.setFillColor(...stagPetrol);
+  doc.rect(marginX, cursorY + headerH - 1.6, contentWidth, 1.6, 'F');
 
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text(
-    sanitizePdfText(
-      isLieferabstimmungOnlyReport
-        ? 'LIEFERABSTIMMUNG: EINZELTEILE GETRENNT NACH LIEFERANTEN'
-        : isFastenerOnlyReport
-          ? 'BEFESTIGUNGSMATERIAL - GESAMTÜBERSICHT (SCHRAUBENLISTE)'
-          : 'LIEFERANTEN-ÜBERSICHT: BEISTELLTEILE & STÜCKLISTE'
-    ),
-    marginX + 5,
-    cursorY + 9
-  );
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  doc.setTextColor(203, 213, 225);
-  doc.text(
-    sanitizePdfText(options.projectTitle || ctx.bom.fileName),
-    marginX + 5,
-    cursorY + 16.5
-  );
-
-  doc.setFontSize(8.5);
-  doc.setTextColor(226, 232, 240);
-  doc.text(sanitizePdfText(`Datum: ${options.dateStr}`), pageWidth - marginX - 5, cursorY + 9, {
-    align: 'right',
-  });
-  if (options.orderNumber) {
-    doc.text(
-      sanitizePdfText(`Auftrag / Ref.: ${options.orderNumber}`),
-      pageWidth - marginX - 5,
-      cursorY + 16.5,
-      { align: 'right' }
-    );
+  // STAG Logo top-right
+  const logoH = 12.5;
+  const logoW = logoH * STAG_LOGO_ASPECT;
+  const logoX = pageWidth - marginX - logoW;
+  const logoY = cursorY + 2.2;
+  try {
+    doc.addImage(STAG_LOGO_DATA_URL, 'PNG', logoX, logoY, logoW, logoH);
+  } catch {
+    // Fallback if image embedding ever fails
   }
 
-  cursorY += 26;
+  // Title & Project left side
+  const titleMaxW = contentWidth - logoW - 10;
+  doc.setTextColor(...primaryDark);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13.5);
+  const mainTitle = sanitizePdfText(
+    isLieferabstimmungOnlyReport
+      ? 'LIEFERABSTIMMUNG: TEILE GETRENNT NACH LIEFERANTEN'
+      : isFastenerOnlyReport
+        ? 'BEFESTIGUNGSMATERIAL - GESAMTÜBERSICHT (SCHRAUBENLISTE)'
+        : 'LIEFERANTEN-ÜBERSICHT: BEISTELLTEILE & STÜCKLISTE'
+  );
+  doc.text(doc.splitTextToSize(mainTitle, titleMaxW)[0] || mainTitle, marginX, cursorY + 7);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(...stagPetrolDark);
+  const projText = sanitizePdfText(options.projectTitle || ctx.bom.fileName);
+  doc.text(doc.splitTextToSize(projText, titleMaxW)[0] || projText, marginX, cursorY + 13.2);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.2);
+  doc.setTextColor(...slateMuted);
+  const subMetaParts = [`Datum: ${options.dateStr}`];
+  if (options.orderNumber) subMetaParts.push(`Auftrag / Ref.: ${options.orderNumber}`);
+  doc.text(sanitizePdfText(subMetaParts.join('   |   ')), marginX, cursorY + 18.2);
+
+  cursorY += headerH + 4;
 
   // --- Metadata & Summary Box ---
   if (options.includeSummaryHeader) {
@@ -285,12 +292,10 @@ export function generateSupplierPdf(
       }
       metaItems.push(['Kategorien:', categoryFilterLabel]);
     }
-    if (!isLieferabstimmungOnlyReport) {
-      metaItems.push([
-        'Einbauort:',
-        options.includeInstallationLocation ? 'Mitgedruckt' : 'Ausgeblendet',
-      ]);
-    }
+    metaItems.push([
+      'Einbauort:',
+      options.includeInstallationLocation ? 'Mitgedruckt' : 'Ausgeblendet',
+    ]);
 
     const activeFilterNames = ctx.savedFilters.filter((f) => f.enabled).map((f) => f.name);
     if (activeFilterNames.length > 0) {
@@ -353,24 +358,24 @@ export function generateSupplierPdf(
     const cardW = (contentWidth - cardGap * 3) / 4;
     const cardH = 15;
     const kpiFill: [number, number, number] = isLieferabstimmungOnlyReport
-      ? [239, 246, 255]
+      ? stagPetrolSoft
       : isFastenerOnlyReport
-        ? [240, 253, 250]
+        ? stagPetrolSoft
         : amberBg;
     const kpiStroke: [number, number, number] = isLieferabstimmungOnlyReport
-      ? [37, 99, 235]
+      ? stagPetrol
       : isFastenerOnlyReport
-        ? [13, 148, 136]
+        ? stagPetrol
         : amberBorder;
     const kpiValColor: [number, number, number] = isLieferabstimmungOnlyReport
-      ? [30, 64, 175]
+      ? stagPetrolDark
       : isFastenerOnlyReport
-        ? [17, 94, 89]
+        ? stagPetrolDark
         : amberText;
     const kpiLblColor: [number, number, number] = isLieferabstimmungOnlyReport
-      ? [30, 58, 138]
+      ? primaryDark
       : isFastenerOnlyReport
-        ? [15, 118, 110]
+        ? primaryDark
         : [120, 53, 15];
 
     kpis.forEach((kpi, idx) => {
@@ -394,8 +399,8 @@ export function generateSupplierPdf(
     cursorY += cardH + 4;
 
     if (options.generalNote.trim()) {
-      doc.setFillColor(239, 246, 255);
-      doc.setDrawColor(191, 219, 254);
+      doc.setFillColor(...stagPetrolSoft);
+      doc.setDrawColor(153, 213, 212);
       const noteLines = doc.splitTextToSize(
         sanitizePdfText(`Hinweis: ${options.generalNote.trim()}`),
         contentWidth - 8
@@ -404,7 +409,7 @@ export function generateSupplierPdf(
       doc.roundedRect(marginX, cursorY, contentWidth, noteH, 1.5, 1.5, 'FD');
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
-      doc.setTextColor(30, 58, 138);
+      doc.setTextColor(...primaryDark);
       doc.text(noteLines, marginX + 4, cursorY + 5);
       cursorY += noteH + 5;
     }
@@ -418,8 +423,8 @@ export function generateSupplierPdf(
       doc.addPage();
       cursorY = 14;
     }
-    doc.setFillColor(...accentBlue);
-    doc.rect(marginX, cursorY, 2.2, subtitle ? 10 : 6.5, 'F');
+    doc.setFillColor(...stagPetrol);
+    doc.rect(marginX, cursorY, 2.4, subtitle ? 10 : 6.5, 'F');
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(11);
@@ -437,11 +442,13 @@ export function generateSupplierPdf(
     }
   };
 
-  // --- SECTION: Lieferabstimmung (Individual parts separated by Supplier, NO assemblies) ---
+  // --- SECTION: Lieferabstimmung (separated by Supplier) ---
   if (options.includeLieferabstimmung) {
     drawSectionHeading(
-      'Lieferabstimmung - Einzelteile getrennt nach Lieferanten (ohne Baugruppen)',
-      'Alle individuellen Bauteile aufsummiert und je Lieferant / Einkäufer getrennt nach Kategorien aufgelistet.'
+      'Lieferabstimmung - Teile getrennt nach Lieferanten',
+      options.lieferabstimmungExplodeAssemblies
+        ? 'Aufsummierte Einzelteile (inkl. aufgelöster Beistell-Baugruppen) getrennt nach Lieferanten & Kategorien.'
+        : 'Je Lieferant aufsummierte Positionen ohne Unterteile/Schrauben kompletter Beistell-Baugruppen.'
     );
 
     if (lieferabstimmungGroups.length === 0) {
@@ -550,6 +557,7 @@ export function generateSupplierPdf(
         }
 
         const hasNotes = group.items.some((it) => it.note.trim().length > 0);
+        const showLoc = options.includeInstallationLocation;
         const headRow = [
           'Pos.',
           'Kategorie',
@@ -559,21 +567,34 @@ export function generateSupplierPdf(
           'Beschreibung / Norm',
           'Gesamt',
         ];
+        if (showLoc) headRow.push('Verbaut in (Position & Menge)');
         if (hasNotes) headRow.push('Hinweis');
 
         const catColorsPerRow: ([number, number, number] | null)[] = [];
         const body = group.items.map((it, idx) => {
           const cat = getCategoryById(ctx.beistellConfig, it.categoryId);
           catColorsPerRow.push(cat ? hexToRgb(cat.color) : null);
+          const bez1Label = it.isAssembly
+            ? `${it.bezeichnung1 || '-'} [Komplett-BG]`
+            : it.bezeichnung1 || '-';
           const row = [
             String(idx + 1),
             sanitizePdfText(cat ? cat.name : 'Ohne Kategorie'),
             sanitizePdfText(it.bauteilnummer || '-'),
-            sanitizePdfText(it.bezeichnung1 || '-'),
+            sanitizePdfText(bez1Label),
             sanitizePdfText(it.bezeichnung2 || ''),
             sanitizePdfText(it.beschreibung || ''),
             formatQty(it.totalAnzahl),
           ];
+          if (showLoc) {
+            const usageLines = it.usages
+              .map(
+                (u) =>
+                  `Pos ${u.item.objekt} (${formatQty(u.totalAnzahl)} Stk): ${u.parentLabel}`
+              )
+              .join('\n');
+            row.push(sanitizePdfText(usageLines));
+          }
           if (hasNotes) row.push(sanitizePdfText(it.note || ''));
           return row;
         });
@@ -585,7 +606,7 @@ export function generateSupplierPdf(
           'bold',
           5.0,
           26,
-          options.orientation === 'landscape' ? 52 : 39
+          options.orientation === 'landscape' ? (showLoc ? 46 : 52) : showLoc ? 34 : 39
         );
         const bnColWidth = computeFitColumnWidth(
           doc,
@@ -606,6 +627,19 @@ export function generateSupplierPdf(
           26
         );
 
+        const supColumnStyles: UserOptions['columnStyles'] = {
+          0: { cellWidth: 13, halign: 'center', cellPadding: { top: 1.9, bottom: 1.9, left: 1.2, right: 1.2 } },
+          1: { cellWidth: catColWidth, fontStyle: 'bold' },
+          2: { cellWidth: bnColWidth, fontStyle: 'bold' },
+          6: { cellWidth: qtyColWidth, halign: 'right', fontStyle: 'bold', textColor: rgb },
+        };
+        if (showLoc) {
+          supColumnStyles[7] = {
+            cellWidth: options.orientation === 'landscape' ? 68 : 42,
+            fontSize: 7.0,
+          };
+        }
+
         runAutoTable(doc, {
           startY: cursorY,
           margin: { left: marginX, right: marginX, bottom: 14 },
@@ -614,7 +648,7 @@ export function generateSupplierPdf(
           theme: 'grid',
           styles: {
             font: 'helvetica',
-            fontSize: 7.8,
+            fontSize: 7.7,
             cellPadding: 1.9,
             textColor: primaryDark,
             lineColor: borderLight,
@@ -622,20 +656,15 @@ export function generateSupplierPdf(
             valign: 'top',
           },
           headStyles: {
-            fillColor: [51, 65, 85],
+            fillColor: [38, 38, 38],
             textColor: [255, 255, 255],
             fontStyle: 'bold',
-            fontSize: 7.9,
+            fontSize: 7.8,
           },
           alternateRowStyles: {
-            fillColor: [248, 250, 252],
+            fillColor: [248, 250, 250],
           },
-          columnStyles: {
-            0: { cellWidth: 13, halign: 'center', cellPadding: { top: 1.9, bottom: 1.9, left: 1.2, right: 1.2 } },
-            1: { cellWidth: catColWidth, fontStyle: 'bold' },
-            2: { cellWidth: bnColWidth, fontStyle: 'bold' },
-            6: { cellWidth: qtyColWidth, halign: 'right', fontStyle: 'bold', textColor: rgb },
-          },
+          columnStyles: supColumnStyles,
           didParseCell: (data) => {
             if (data.section === 'body' && data.column.index === 1) {
               const cRgb = catColorsPerRow[data.row.index];
@@ -1103,13 +1132,13 @@ export function generateSupplierPdf(
           valign: 'top',
         },
         headStyles: {
-          fillColor: [15, 118, 110],
+          fillColor: stagPetrol,
           textColor: [255, 255, 255],
           fontStyle: 'bold',
           fontSize: 8,
         },
         alternateRowStyles: {
-          fillColor: [240, 253, 250],
+          fillColor: stagPetrolSoft,
         },
         columnStyles,
       });
@@ -1143,7 +1172,7 @@ export function generateSupplierPdf(
       ? getExpandedIdsForDepth(ctx.bom, ctx.currentDepthSlider)
       : getExpandedIdsForDepth(ctx.bom, ctx.bom.maxDepth);
 
-    const flatRows = buildFlattenedTree(
+    const allFlatRows = buildFlattenedTree(
       ctx.bom,
       evalRes.visibleIds,
       evalRes.contextOnlyIds,
@@ -1152,12 +1181,15 @@ export function generateSupplierPdf(
       ctx.beistellConfig,
       !options.fullBomRespectCurrentDepth
     );
+    const flatRows = options.fullBomHideChildrenOfBeistellBg
+      ? allFlatRows.filter((r) => r.coveredByBeistellAncestor === null)
+      : allFlatRows;
 
     drawSectionHeading(
       'Gesamtstückliste (Beistellteile farblich markiert)',
       options.includeBuyerColumn
-        ? `Darstellung: ${flatRows.length} Positionen | Farblich markierte Zeilen (gelb/amber) sind Beistellteile inkl. Beschaffungszuordnung.`
-        : `Darstellung: ${flatRows.length} Positionen | Farblich markierte Zeilen (gelb/amber) werden als Beistellteile beigestellt.`
+        ? `Darstellung: ${flatRows.length} Positionen | Farblich markierte Zeilen (gelb/amber) sind Beistellteile inkl. Beschaffungszuordnung.${options.fullBomHideChildrenOfBeistellBg ? ' Unterteile kompletter Beistell-BG ausgeblendet.' : ''}`
+        : `Darstellung: ${flatRows.length} Positionen | Farblich markierte Zeilen (gelb/amber) werden als Beistellteile beigestellt.${options.fullBomHideChildrenOfBeistellBg ? ' Unterteile kompletter Beistell-BG ausgeblendet.' : ''}`
     );
 
     const beistellRowIndices = new Set<number>();

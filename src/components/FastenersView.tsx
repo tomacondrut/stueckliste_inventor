@@ -87,6 +87,14 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
             <div className="scope-segmented" role="group" aria-label="Mengenumfang Befestigungsmaterial">
               <button
                 type="button"
+                className={`scope-seg-btn ${fastenerConfig.scopeMode === 'outside_beistell_bg' ? 'active' : ''}`}
+                onClick={() => onChangeScopeMode('outside_beistell_bg')}
+                title="Standard: Schrauben & Befestigungsteile innerhalb kompletter Beistell-Baugruppen werden nicht mitgezählt (Lieferant ermittelt diese selbst)"
+              >
+                Ohne komplette Beistell-BG (Standard)
+              </button>
+              <button
+                type="button"
                 className={`scope-seg-btn ${fastenerConfig.scopeMode === 'all' ? 'active' : ''}`}
                 onClick={() => onChangeScopeMode('all')}
                 title="Zählt ausnahmslos alle Befestigungsteile über die gesamte Stückliste (inkl. innerhalb von Beistell-Baugruppen)"
@@ -97,17 +105,9 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
                 type="button"
                 className={`scope-seg-btn ${fastenerConfig.scopeMode === 'inside_beistell_bg' ? 'active' : ''}`}
                 onClick={() => onChangeScopeMode('inside_beistell_bg')}
-                title="Nur Befestigungsmaterial innerhalb markierter Beistell-Baugruppen (für vorgelagerten Vormontage-Lieferanten)"
+                title="Nur Befestigungsmaterial innerhalb markierter Beistell-Baugruppen"
               >
-                Nur in Beistell-BG (Vormontage)
-              </button>
-              <button
-                type="button"
-                className={`scope-seg-btn ${fastenerConfig.scopeMode === 'outside_beistell_bg' ? 'active' : ''}`}
-                onClick={() => onChangeScopeMode('outside_beistell_bg')}
-                title="Nur Befestigungsmaterial außerhalb von Beistell-Baugruppen (für Bandhersteller)"
-              >
-                Nur außerhalb Beistell-BG
+                Nur in Beistell-BG
               </button>
             </div>
           </div>

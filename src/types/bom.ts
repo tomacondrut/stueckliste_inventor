@@ -195,10 +195,16 @@ export interface LieferabstimmungItem {
   bezeichnung2: string;
   beschreibung: string;
   isDoc: boolean;
+  isAssembly: boolean;
   totalAnzahl: number;
   occurrencesCount: number;
   categoryId: string | null;
   note: string;
+  usages: {
+    item: BomItem;
+    parentLabel: string;
+    totalAnzahl: number;
+  }[];
 }
 
 export interface LieferabstimmungSupplierGroup {
@@ -258,5 +264,7 @@ export interface PdfExportOptions {
   includeFullBomHighlighted: boolean;
   fullBomRespectCurrentFilters: boolean;
   fullBomRespectCurrentDepth: boolean;
+  /** Hide sub-components & screws underneath complete Beistell-Baugruppen in the exported full BOM */
+  fullBomHideChildrenOfBeistellBg: boolean;
   orientation: 'landscape' | 'portrait';
 }

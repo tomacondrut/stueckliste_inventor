@@ -1,6 +1,5 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Layers,
   Filter,
   PackageCheck,
   FileDown,
@@ -17,6 +16,7 @@ import {
   Users,
   Tags,
 } from 'lucide-react';
+import { STAG_LOGO_DATA_URL } from './assets/stagLogoData';
 import type {
   ActiveViewTab,
   AggregatedBeistellteil,
@@ -353,7 +353,7 @@ export function App() {
 
   const lieferabstimmungGroups = useMemo(() => {
     if (!bom) return [];
-    return buildLieferabstimmungGroups(bom, beistellConfig, includeDoc, sortMode, true, null, null);
+    return buildLieferabstimmungGroups(bom, beistellConfig, includeDoc, sortMode, false, null, null);
   }, [bom, beistellConfig, includeDoc, sortMode]);
 
   const lieferabstimmungPartsCount = useMemo(
@@ -782,15 +782,18 @@ export function App() {
     <div className="app-shell">
       <header className="app-header">
         <div className="brand-group">
-          <div className="brand-icon">
-            <Layers size={20} />
-          </div>
+          <img
+            src={STAG_LOGO_DATA_URL}
+            alt="STAG Bulk Material Technology"
+            className="stag-header-logo"
+          />
+          <div className="brand-divider" />
           <div style={{ minWidth: 0 }}>
-            <h1 className="brand-title">Inventor Stücklisten-Manager</h1>
+            <h1 className="brand-title">Stücklisten-Manager</h1>
             <p className="brand-subtitle">
               {bom
                 ? `${bom.fileName} · Blatt „${bom.sheetName}“ · ${bom.stats.totalRows} Positionen`
-                : 'Hierarchische Stücklisten-Auswertung, Filter & Beistellteile-PDF'}
+                : 'Hierarchische Inventor Stücklisten, Beistellteile & Export'}
             </p>
           </div>
         </div>
@@ -1016,7 +1019,7 @@ export function App() {
                 className="btn"
                 onClick={() => setShowFilterModal(true)}
               >
-                <Filter size={15} color="#1d4ed8" />
+                <Filter size={15} color="#00918e" />
                 Filter
                 {activeFilters.length > 0 && (
                   <span className="badge-count">{activeFilters.length}</span>
@@ -1029,7 +1032,7 @@ export function App() {
                 onClick={() => setShowBuyerModal(true)}
                 title="Einkäufer / Beschaffungszuständigkeiten definieren"
               >
-                <Users size={15} color="#2563eb" />
+                <Users size={15} color="#00918e" />
                 Einkäufer
                 <span className="badge-count subtle">{beistellConfig.buyers.length}</span>
               </button>

@@ -211,7 +211,7 @@ export const FilterModal: React.FC<FilterModalProps> = ({
         <div className="modal-header">
           <div>
             <h3>
-              <Filter size={18} color="#1d4ed8" />
+              <Filter size={18} color="#00918e" />
               Filter-Manager
             </h3>
             <p>

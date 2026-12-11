@@ -17,33 +17,33 @@ import type {
 } from '../types/bom';
 
 export const BUYER_COLOR_PALETTE: string[] = [
-  '#2563eb', // Blue
+  '#00918e', // STAG Petrol
+  '#181716', // STAG Anthrazit
   '#d97706', // Amber
-  '#0d9488', // Teal
+  '#2563eb', // Blue
   '#7c3aed', // Purple
   '#16a34a', // Green
   '#e11d48', // Rose
-  '#475569', // Slate
-  '#ea580c', // Orange
+  '#51504f', // Warm Gray
 ];
 
 export const DEFAULT_BUYERS: Buyer[] = [
   {
     id: 'buyer_eigenfertigung',
-    name: 'Wir (Eigenfertigung)',
-    color: '#2563eb',
+    name: 'STAG (Eigenfertigung)',
+    color: '#00918e',
     description: 'Baugruppen / Bauteile aus eigener Fertigung',
   },
   {
     id: 'buyer_zukauf_wir',
-    name: 'Wir (Zukauf / Bestellung)',
+    name: 'STAG (Zukauf / Bestellung)',
     color: '#d97706',
     description: 'Einzelteile von uns bestellt (z.B. Sensoren, Schalter, Tragrollen)',
   },
   {
     id: 'buyer_zwischenlieferant',
     name: 'Zwischenlieferant',
-    color: '#0d9488',
+    color: '#262626',
     description: 'Beschaffung durch zwischengeschalteten Lieferanten (z.B. Schrauben / Normteile)',
   },
 ];
@@ -1207,19 +1207,21 @@ export function buildBeistellteileByAssembly(
 }
 
 /**
- * Builds the "Lieferabstimmung" view/export:
- * - Assemblies are NOT listed; ONLY individual leaf parts are summed across the entire BOM.
- * - Separated cleanly by Supplier / Buyer (Lieferant 1, Lieferant 2, ...).
- * - When `explodeAssemblies` is true, leaf parts inside a Beistell-Baugruppe are resolved as
- *   individual parts (inheriting the assembly's buyer/category unless overridden on the leaf itself).
- * - Within each supplier, items are ordered by Category -> Bezeichnung/Bauteilnummer.
+ * Builds the "Lieferabstimmung" view/export separated cleanly by Supplier / Buyer (Lieferant 1, Lieferant 2, ...):
+ * - When `explodeAssemblies` is FALSE (default):
+ *   - Sub-parts & screws inside a complete Beistell-Baugruppe are NOT listed or counted (the supplier of the
+ *     complete assembly determines its own internal sub-components/screws!).
+ *   - Each complete Beistell-Baugruppe itself is listed as a single summed item under its supplier, alongside
+ *     all standalone Beistellteile outside complete assemblies (no assembly-tree grouping).
+ * - When `explodeAssemblies` is TRUE (optional):
+ *   - Assemblies are exploded into their leaf parts, inheriting buyer/category unless overridden on the leaf.
  */
 export function buildLieferabstimmungGroups(
   bom: ParsedBom,
   beistellConfig: BeistellteilConfig,
   includeDoc: boolean,
   sortMode: SortMode,
-  explodeAssemblies = true,
+  explodeAssemblies = false,
   selectedBuyerIds: string[] | null = null,
   selectedCategoryIds: string[] | null = null
 ): LieferabstimmungSupplierGroup[] {
@@ -1228,29 +1230,38 @@ export function buildLieferabstimmungGroups(
   for (const item of bom.items) {
     if (!includeDoc && item.isDoc) continue;
 
-    // Skip assemblies completely (any item that has visible children in the BOM)
     const hasVisibleChildren = item.childrenIds.some((cid) => {
       const c = bom.byId[cid];
       return c && (includeDoc || !c.isDoc);
     });
-    if (hasVisibleChildren) continue;
 
     const directlyMarked = isItemBeistellteil(item, beistellConfig);
     const coveringAncestor = getBeistellteilAncestor(item, bom, beistellConfig, includeDoc);
 
-    if (!directlyMarked && !(explodeAssemblies && coveringAncestor !== null)) {
-      continue;
+    if (explodeAssemblies) {
+      // Optional exploded mode: skip assembly nodes, include leaf parts directly marked or inside Beistell-BG
+      if (hasVisibleChildren) continue;
+      if (!directlyMarked && coveringAncestor === null) continue;
+    } else {
+      // Standard mode: NEVER list sub-parts or screws inside a complete Beistell-Baugruppe!
+      // Only include effective Beistellteile (complete Beistell-Baugruppen as 1 unit + standalone parts outside them).
+      if (coveringAncestor !== null) continue;
+      if (!directlyMarked) continue;
     }
 
-    // Resolve effective buyer & category (leaf overrides parent Beistell-BG)
+    // Resolve effective buyer & category (leaf overrides parent Beistell-BG when exploded)
     const buyerId =
       getItemBuyerId(item, beistellConfig) ??
-      (coveringAncestor ? getItemBuyerId(coveringAncestor, beistellConfig) : null);
+      (explodeAssemblies && coveringAncestor
+        ? getItemBuyerId(coveringAncestor, beistellConfig)
+        : null);
     if (!matchesBuyerFilter(buyerId, selectedBuyerIds)) continue;
 
     const categoryId =
       getItemCategoryId(item, beistellConfig) ??
-      (coveringAncestor ? getItemCategoryId(coveringAncestor, beistellConfig) : null);
+      (explodeAssemblies && coveringAncestor
+        ? getItemCategoryId(coveringAncestor, beistellConfig)
+        : null);
     if (!matchesCategoryFilter(categoryId, selectedCategoryIds)) continue;
 
     const supplierKey = buyerId ?? UNASSIGNED_BUYER_ID;
@@ -1260,6 +1271,13 @@ export function buildLieferabstimmungGroups(
       supplierMap.set(supplierKey, partMap);
     }
 
+    const parentItem = item.parentId ? bom.byId[item.parentId] : null;
+    const usage = {
+      item,
+      parentLabel: parentItem ? formatShortItemLabel(parentItem) : 'Hauptebene (Ebene 1)',
+      totalAnzahl: item.totalAnzahl,
+    };
+
     const partKey = getPartGroupKey(item);
     const existing = partMap.get(partKey);
     const note = getBeistellteilNote(item, beistellConfig);
@@ -1267,6 +1285,8 @@ export function buildLieferabstimmungGroups(
     if (existing) {
       existing.totalAnzahl = roundQty(existing.totalAnzahl + item.totalAnzahl);
       existing.occurrencesCount += 1;
+      existing.usages.push(usage);
+      if (hasVisibleChildren) existing.isAssembly = true;
       if (!existing.categoryId && categoryId) existing.categoryId = categoryId;
       if (!existing.note && note) existing.note = note;
     } else {
@@ -1277,10 +1297,12 @@ export function buildLieferabstimmungGroups(
         bezeichnung2: item.bezeichnung2,
         beschreibung: item.beschreibung,
         isDoc: item.isDoc,
+        isAssembly: hasVisibleChildren,
         totalAnzahl: item.totalAnzahl,
         occurrencesCount: 1,
         categoryId,
         note,
+        usages: [usage],
       });
     }
   }
@@ -1299,6 +1321,11 @@ export function buildLieferabstimmungGroups(
     const buyer = isUnassigned ? null : getBuyerById(beistellConfig, supplierKey);
     const partMap = supplierMap.get(supplierKey)!;
     const items = Array.from(partMap.values());
+    for (const it of items) {
+      it.usages.sort((u1, u2) =>
+        comparePathSegments(u1.item.pathSegments, u2.item.pathSegments)
+      );
+    }
 
     // Sort items within this supplier according to sortMode
     items.sort((a, b) => {
@@ -1411,7 +1438,7 @@ export const DEFAULT_FASTENER_CONFIG: FastenerConfig = {
   keywords: ['Schraube', 'Scheibe', 'Mutter', 'Bohrschraube', 'Gewindestange'],
   excludedPartKeys: [],
   extraIncludedPartKeys: [],
-  scopeMode: 'all',
+  scopeMode: 'outside_beistell_bg',
 };
 
 /**

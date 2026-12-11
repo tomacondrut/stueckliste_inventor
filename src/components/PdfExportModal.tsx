@@ -85,12 +85,13 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     selectedBuyerIds: null,
     selectedCategoryIds: null,
     includeLieferabstimmung: p === 'lieferabstimmung',
-    lieferabstimmungExplodeAssemblies: true,
+    lieferabstimmungExplodeAssemblies: false,
     lieferabstimmungPageBreakPerSupplier: true,
     includeFastenersList: p === 'fasteners',
     includeFullBomHighlighted: p === 'bandhersteller' || p === 'supplier',
     fullBomRespectCurrentFilters: true,
     fullBomRespectCurrentDepth: false,
+    fullBomHideChildrenOfBeistellBg: true,
     orientation: 'landscape',
   });
 
@@ -159,7 +160,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
         <div className="modal-header">
           <div>
             <h3>
-              <FileDown size={18} color="#1d4ed8" />
+              <FileDown size={18} color="#00918e" />
               Export konfigurieren (PDF & Excel)
             </h3>
             <p>
@@ -307,8 +308,8 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                   }}
                 >
                   <strong style={{ fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <Users size={14} color="#2563eb" />
-                    Einkäufer / Lieferanten im PDF
+                    <Users size={14} color="#00918e" />
+                    Einkäufer / Lieferanten im Export
                   </strong>
                   {options.selectedBuyerIds !== null && (
                     <button
@@ -432,14 +433,15 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                 />
                 <div>
                   <div className="section-check-title">
-                    Lieferabstimmung – Einzelteile getrennt nach Lieferanten (
+                    Lieferabstimmung – Teile getrennt nach Lieferanten (
                     {lieferabstimmungSuppliersCount} Lieferanten · {lieferabstimmungPartsCount}{' '}
-                    Einzelartikel)
+                    Artikel)
                   </div>
                   <div className="section-check-desc">
-                    Ohne Baugruppenstruktur: Listet je Lieferant/Einkäufer getrennt alle
-                    individuellen Bauteile aufsummiert und nach Kategorien sortiert auf (Was liefert
-                    Lieferant 1, was liefert Lieferant 2 …).
+                    Listet je Lieferant/Einkäufer getrennt alle Positionen aufsummiert und nach
+                    Kategorien sortiert auf. Unterteile & Schrauben kompletter Beistell-Baugruppen
+                    werden standardmäßig nicht doppelt aufgezählt (der Lieferant ermittelt diese
+                    selbst).
                   </div>
                 </div>
               </label>
@@ -462,7 +464,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                         update('lieferabstimmungExplodeAssemblies', e.target.checked)
                       }
                     />
-                    Beistell-Baugruppen in ihre Einzelteile auflösen
+                    Unterteile kompletter Beistell-Baugruppen einzeln auflösen (optional)
                   </label>
                   <label
                     style={{
@@ -630,6 +632,22 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                     />
                     Auf aktuelle Slider-Tiefe begrenzen (Ebene 1–{currentDepthSlider})
                   </label>
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      fontSize: 12,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={options.fullBomHideChildrenOfBeistellBg}
+                      onChange={(e) => update('fullBomHideChildrenOfBeistellBg', e.target.checked)}
+                    />
+                    Unterteile / Schrauben kompletter Beistell-Baugruppen ausblenden
+                  </label>
                 </div>
               )}
             </div>
@@ -664,7 +682,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                   onChange={(e) => update('includeInstallationLocation', e.target.checked)}
                   style={{ width: 16, height: 16, accentColor: 'var(--primary)' }}
                 />
-                <span>Einbauort / Verbauorte mitdrucken</span>
+                <span>Einbauort / Verbauorte mitdrucken (inkl. Lieferabstimmung)</span>
               </label>
 
               <label

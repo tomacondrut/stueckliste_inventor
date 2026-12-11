@@ -292,8 +292,9 @@ export function generateSupplierExcel(
     XLSX.utils.book_append_sheet(wb, wsOverview, makeUniqueSheetName('Übersicht', usedNames));
   }
 
-  // --- SHEET(S): Lieferabstimmung (Gesamt + 1 Blatt pro Lieferant, ohne Baugruppen) ---
+  // --- SHEET(S): Lieferabstimmung (Gesamt + 1 Blatt pro Lieferant) ---
   if (options.includeLieferabstimmung) {
+    const showLoc = options.includeInstallationLocation;
     // Combined overview sheet with Supplier column for easy filtering
     const combinedHead = [
       'Lieferant / Einkäufer',
@@ -303,23 +304,35 @@ export function generateSupplierExcel(
       'Bezeichnung 2 / Maße',
       'Beschreibung / Norm',
       'Gesamtmenge',
-      'Hinweis',
     ];
+    if (showLoc) combinedHead.push('Verbaut in (Position & Menge)');
+    combinedHead.push('Hinweis');
     const combinedRows: (string | number)[][] = [combinedHead];
 
     for (const group of lieferabstimmungGroups) {
       for (const it of group.items) {
         const cat = getCategoryById(ctx.beistellConfig, it.categoryId);
-        combinedRows.push([
+        const bez1Label = it.isAssembly
+          ? `${it.bezeichnung1 || '-'} [Komplett-BG]`
+          : it.bezeichnung1 || '-';
+        const row: (string | number)[] = [
           group.buyerName,
           cat ? cat.name : 'Ohne Kategorie',
           it.bauteilnummer || '-',
-          it.bezeichnung1 || '-',
+          bez1Label,
           it.bezeichnung2 || '',
           it.beschreibung || '',
           it.totalAnzahl,
-          it.note || '',
-        ]);
+        ];
+        if (showLoc) {
+          row.push(
+            it.usages
+              .map((u) => `Pos ${u.item.objekt} (${u.totalAnzahl} Stk): ${u.parentLabel}`)
+              .join('\n')
+          );
+        }
+        row.push(it.note || '');
+        combinedRows.push(row);
       }
     }
 
@@ -343,21 +356,33 @@ export function generateSupplierExcel(
         'Bezeichnung 2 / Maße',
         'Beschreibung / Norm',
         'Gesamtmenge',
-        'Hinweis',
       ];
+      if (showLoc) head.push('Verbaut in (Position & Menge)');
+      head.push('Hinweis');
       const rows: (string | number)[][] = [head];
       group.items.forEach((it, idx) => {
         const cat = getCategoryById(ctx.beistellConfig, it.categoryId);
-        rows.push([
+        const bez1Label = it.isAssembly
+          ? `${it.bezeichnung1 || '-'} [Komplett-BG]`
+          : it.bezeichnung1 || '-';
+        const row: (string | number)[] = [
           idx + 1,
           cat ? cat.name : 'Ohne Kategorie',
           it.bauteilnummer || '-',
-          it.bezeichnung1 || '-',
+          bez1Label,
           it.bezeichnung2 || '',
           it.beschreibung || '',
           it.totalAnzahl,
-          it.note || '',
-        ]);
+        ];
+        if (showLoc) {
+          row.push(
+            it.usages
+              .map((u) => `Pos ${u.item.objekt} (${u.totalAnzahl} Stk): ${u.parentLabel}`)
+              .join('\n')
+          );
+        }
+        row.push(it.note || '');
+        rows.push(row);
       });
 
       const wsSup = finalizeDataSheet(rows, 0, {
@@ -562,7 +587,7 @@ export function generateSupplierExcel(
       ? getExpandedIdsForDepth(ctx.bom, ctx.currentDepthSlider)
       : getExpandedIdsForDepth(ctx.bom, ctx.bom.maxDepth);
 
-    const flatRows = buildFlattenedTree(
+    const allFlatRows = buildFlattenedTree(
       ctx.bom,
       evalRes.visibleIds,
       evalRes.contextOnlyIds,
@@ -571,6 +596,9 @@ export function generateSupplierExcel(
       ctx.beistellConfig,
       !options.fullBomRespectCurrentDepth
     );
+    const flatRows = options.fullBomHideChildrenOfBeistellBg
+      ? allFlatRows.filter((r) => r.coveredByBeistellAncestor === null)
+      : allFlatRows;
 
     const showBuyer = options.includeBuyerColumn;
     const head = [

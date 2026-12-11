@@ -8,6 +8,7 @@ import {
   ShieldCheck,
   Play,
 } from 'lucide-react';
+import { STAG_LOGO_DATA_URL } from '../assets/stagLogoData';
 
 interface UploadScreenProps {
   onFileSelected: (file: File) => void;
@@ -32,6 +33,11 @@ export const UploadScreen: React.FC<UploadScreenProps> = ({
     <div className="upload-page">
       <div className="upload-card">
         <div className="upload-hero">
+          <img
+            src={STAG_LOGO_DATA_URL}
+            alt="STAG Bulk Material Technology"
+            style={{ height: 50, width: 'auto', marginBottom: 14 }}
+          />
           <h2>Inventor Stücklisten aufarbeiten & Beistellteile verwalten</h2>
           <p>
             Laden Sie eine aus Autodesk Inventor exportierte Excel-Stückliste (.xlsx / .xls / .csv).
@@ -95,7 +101,7 @@ export const UploadScreen: React.FC<UploadScreenProps> = ({
         <div className="feature-grid">
           <div className="feature-box">
             <h4>
-              <Layers size={15} color="#1d4ed8" />
+              <Layers size={15} color="#00918e" />
               Hierarchie & Tiefen-Slider
             </h4>
             <p>
@@ -105,7 +111,7 @@ export const UploadScreen: React.FC<UploadScreenProps> = ({
           </div>
           <div className="feature-box">
             <h4>
-              <Filter size={15} color="#1d4ed8" />
+              <Filter size={15} color="#00918e" />
               Gespeicherte Suchfilter
             </h4>
             <p>
@@ -116,21 +122,21 @@ export const UploadScreen: React.FC<UploadScreenProps> = ({
           <div className="feature-box">
             <h4>
               <PackageCheck size={15} color="#d97706" />
-              Beistellteile-Verwaltung
+              Beistellteile & Einkäufer
             </h4>
             <p>
-              Mitgelieferte Teile definieren – farblich in der Gesamtstückliste, aggregiert über
-              alle Baugruppen oder separat je Baugruppe.
+              Mitgelieferte Teile nach Einkäufer & Kategorie verwalten – farblich in der
+              Stückliste, aggregiert, pro Baugruppe oder als Lieferabstimmung.
             </p>
           </div>
           <div className="feature-box">
             <h4>
-              <FileDown size={15} color="#1d4ed8" />
-              Lieferanten-PDF Export
+              <FileDown size={15} color="#00918e" />
+              PDF & Excel Export
             </h4>
             <p>
-              Professionelle PDF-Gesamtübersicht für den Lieferanten: welche Teile beigestellt
-              werden, in welcher Gesamtmenge und wo sie verbaut sind.
+              Übersichtliche PDF- und bearbeitbare Excel-Exporte (.xlsx) mit STAG-Header für
+              Bandhersteller, Zwischenlieferanten und interne Abstimmung.
             </p>
           </div>
         </div>

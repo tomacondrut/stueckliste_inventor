@@ -71,7 +71,7 @@ export const BuyerManagerModal: React.FC<BuyerManagerModalProps> = ({
         <div className="modal-header">
           <div>
             <h3>
-              <Users size={18} color="#2563eb" />
+              <Users size={18} color="#00918e" />
               Einkäufer / Beschaffer definieren
             </h3>
             <p>
