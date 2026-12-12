@@ -141,7 +141,6 @@ function initStyledDataSheet(
   const ws = wb.addWorksheet(sheetName, {
     properties: {
       tabColor: { argb: tabColorArgb },
-      outlineLevelRow: 0,
     },
     pageSetup: {
       paperSize: 9, // A4
@@ -1044,10 +1043,8 @@ export async function buildSupplierExcelWorkbook(
       COLOR.anthrazit
     );
 
-    // Enable Excel outline summary above (parent assembly row stays visible when children collapse!)
-    wsBom.properties.outlineProperties = { summaryBelow: false, summaryRight: false };
-
     let rIdx = hdrBom;
+    let maxOutlineLevel = 0;
     const estWidths = cols.map((c) => c.maxWidth ?? 26);
 
     for (const r of flatRows) {
@@ -1089,8 +1086,12 @@ export async function buildSupplierExcelWorkbook(
 
       const row = wsBom.getRow(rIdx);
       row.height = estimateRowHeight(values, estWidths);
-      // Native Excel outline grouping (levels 0..7) so users can fold/unfold in Excel!
-      row.outlineLevel = Math.min(7, Math.max(0, r.item.depth - 1));
+      // Native Excel outline grouping (levels 0..6) so users can fold/unfold in Excel!
+      const ol = Math.min(6, Math.max(0, r.item.depth - 1));
+      if (ol > 0) {
+        row.outlineLevel = ol;
+        if (ol > maxOutlineLevel) maxOutlineLevel = ol;
+      }
 
       const rowBg = isB
         ? COLOR.amberFill
@@ -1140,6 +1141,12 @@ export async function buildSupplierExcelWorkbook(
           cell.numFmt = cIdx === 1 ? '0' : qtyNumFmt(v);
         }
       });
+    }
+
+    // Set outlineLevelRow strictly above max row outlineLevel so Excel shows outline buttons
+    // without falsely marking visible rows as collapsed="1".
+    if (maxOutlineLevel > 0) {
+      wsBom.properties.outlineLevelRow = Math.min(7, maxOutlineLevel + 1);
     }
 
     finalizeStyledDataSheet(wsBom, hdrBom, rIdx, cols);
@@ -1192,15 +1199,27 @@ export async function buildSupplierExcelWorkbook(
       };
     }
 
-    // Embed STAG PNG logo in top-right (D1:E2)
+    // Embed STAG PNG logo in top-right (D1:E2) using twoCellAnchor with exact EMU offsets
+    // for strict ECMA-376 OOXML validity and crisp 800x255 (3.14:1) aspect ratio
     try {
       const imgId = wb.addImage({
         base64: STAG_LOGO_DATA_URL,
         extension: 'png',
       });
       wsOverview.addImage(imgId, {
-        tl: { col: 3.15, row: 0.15 },
-        ext: { width: 175, height: 56 },
+        tl: {
+          nativeCol: 3,
+          nativeColOff: 628650,
+          nativeRow: 0,
+          nativeRowOff: 38100,
+        } as unknown as ExcelJS.Anchor,
+        br: {
+          nativeCol: 4,
+          nativeColOff: 1190625,
+          nativeRow: 1,
+          nativeRowOff: 215900,
+        } as unknown as ExcelJS.Anchor,
+        editAs: 'oneCell',
       });
     } catch {
       // Ignore if image embedding fails in non-standard environment

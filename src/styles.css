@@ -142,23 +142,12 @@ textarea {
   animation-play-state: paused;
 }
 
-.stag-logo-3d-front,
-.stag-logo-3d-depth {
-  grid-area: 1 / 1;
-  width: auto;
+.stag-logo-3d-front {
   display: block;
+  width: auto;
   user-select: none;
   pointer-events: none;
-}
-
-.stag-logo-3d-front {
-  position: relative;
-  transform: translateZ(1px);
-}
-
-.stag-logo-3d-depth {
-  filter: brightness(0.45) contrast(1.1);
-  opacity: 0.34;
+  backface-visibility: hidden;
 }
 
 @keyframes stagIsometricSway {
