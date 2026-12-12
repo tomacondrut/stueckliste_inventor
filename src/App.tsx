@@ -16,7 +16,8 @@ import {
   Users,
   Tags,
 } from 'lucide-react';
-import { STAG_LOGO_DATA_URL } from './assets/stagLogoData';
+import { StagLogo3D } from './components/StagLogo3D';
+import inventorLogoUrl from './assets/inventor_logo.png';
 import type {
   ActiveViewTab,
   AggregatedBeistellteil,
@@ -806,12 +807,14 @@ export function App() {
     <div className="app-shell">
       <header className="app-header">
         <div className="brand-group">
-          <img
-            src={STAG_LOGO_DATA_URL}
-            alt="STAG Bulk Material Technology"
-            className="stag-header-logo"
-          />
+          <StagLogo3D height={36} />
           <div className="brand-divider" />
+          <img
+            src={inventorLogoUrl}
+            alt="Autodesk Inventor"
+            className="inventor-header-logo"
+            title="Autodesk Inventor Stücklisten-Integration"
+          />
           <div style={{ minWidth: 0 }}>
             <h1 className="brand-title">Stücklisten-Manager</h1>
             <p className="brand-subtitle">

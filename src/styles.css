@@ -112,6 +112,149 @@ textarea {
   flex-shrink: 0;
 }
 
+/* --- Subtle 3D Isometric Swaying STAG Logo --- */
+.stag-logo-3d-stage {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  perspective: 520px;
+  perspective-origin: 50% 50%;
+  flex-shrink: 0;
+  padding: 2px 4px;
+}
+
+.stag-logo-3d-stage.is-hero {
+  perspective: 680px;
+  padding: 6px 10px;
+}
+
+.stag-logo-3d-pivot {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  transform-style: preserve-3d;
+  animation: stagIsometricSway 9.5s ease-in-out infinite;
+  will-change: transform;
+  transition: filter 0.3s ease;
+}
+
+.stag-logo-3d-stage:hover .stag-logo-3d-pivot {
+  animation-play-state: paused;
+}
+
+.stag-logo-3d-front,
+.stag-logo-3d-depth,
+.stag-logo-3d-shadow {
+  grid-area: 1 / 1;
+  width: auto;
+  display: block;
+  user-select: none;
+  pointer-events: none;
+}
+
+.stag-logo-3d-front {
+  position: relative;
+  transform: translateZ(1px);
+  filter: drop-shadow(0 1px 1px rgba(24, 23, 22, 0.14));
+}
+
+.stag-logo-3d-depth {
+  filter: brightness(0.45) contrast(1.1);
+  opacity: 0.34;
+}
+
+.stag-logo-3d-shadow {
+  transform: translate3d(0, 3px, -5px) scale(0.985);
+  filter: brightness(0) blur(3.5px);
+  opacity: 0.15;
+  animation: stagShadowShift 9.5s ease-in-out infinite;
+}
+
+@keyframes stagIsometricSway {
+  0% {
+    transform: rotateX(5deg) rotateY(-9deg) rotateZ(-0.6deg) scale(1);
+  }
+  25% {
+    transform: rotateX(3deg) rotateY(0deg) rotateZ(0deg) scale(1.018);
+  }
+  50% {
+    transform: rotateX(5deg) rotateY(9deg) rotateZ(0.6deg) scale(1);
+  }
+  75% {
+    transform: rotateX(3deg) rotateY(0deg) rotateZ(0deg) scale(1.018);
+  }
+  100% {
+    transform: rotateX(5deg) rotateY(-9deg) rotateZ(-0.6deg) scale(1);
+  }
+}
+
+@keyframes stagShadowShift {
+  0% {
+    transform: translate3d(3px, 4px, -5px) scale(0.98);
+    opacity: 0.16;
+  }
+  25% {
+    transform: translate3d(0, 5px, -6px) scale(0.99);
+    opacity: 0.12;
+  }
+  50% {
+    transform: translate3d(-3px, 4px, -5px) scale(0.98);
+    opacity: 0.16;
+  }
+  75% {
+    transform: translate3d(0, 5px, -6px) scale(0.99);
+    opacity: 0.12;
+  }
+  100% {
+    transform: translate3d(3px, 4px, -5px) scale(0.98);
+    opacity: 0.16;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stag-logo-3d-pivot,
+  .stag-logo-3d-shadow {
+    animation: none;
+  }
+}
+
+/* --- Autodesk Inventor Logo Lockup --- */
+.inventor-header-logo {
+  height: 32px;
+  width: 32px;
+  object-fit: contain;
+  display: block;
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 4px rgba(180, 120, 0, 0.22));
+  transition: transform 0.2s ease;
+}
+
+.inventor-header-logo:hover {
+  transform: translateY(-1px) scale(1.04);
+}
+
+.hero-brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  margin-bottom: 16px;
+}
+
+.hero-brand-divider {
+  width: 1px;
+  height: 44px;
+  background: var(--border-strong);
+}
+
+.inventor-hero-logo {
+  height: 44px;
+  width: 44px;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 3px 6px rgba(180, 120, 0, 0.24));
+}
+
 .brand-divider {
   width: 1px;
   height: 32px;

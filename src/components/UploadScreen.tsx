@@ -8,7 +8,8 @@ import {
   ShieldCheck,
   Play,
 } from 'lucide-react';
-import { STAG_LOGO_DATA_URL } from '../assets/stagLogoData';
+import { StagLogo3D } from './StagLogo3D';
+import inventorLogoUrl from '../assets/inventor_logo.png';
 
 interface UploadScreenProps {
   onFileSelected: (file: File) => void;
@@ -33,11 +34,16 @@ export const UploadScreen: React.FC<UploadScreenProps> = ({
     <div className="upload-page">
       <div className="upload-card">
         <div className="upload-hero">
-          <img
-            src={STAG_LOGO_DATA_URL}
-            alt="STAG Bulk Material Technology"
-            style={{ height: 50, width: 'auto', marginBottom: 14 }}
-          />
+          <div className="hero-brand-lockup">
+            <StagLogo3D height={50} />
+            <div className="hero-brand-divider" />
+            <img
+              src={inventorLogoUrl}
+              alt="Autodesk Inventor"
+              className="inventor-hero-logo"
+              title="Autodesk Inventor"
+            />
+          </div>
           <h2>Inventor Stücklisten aufarbeiten & Beistellteile verwalten</h2>
           <p>
             Laden Sie eine aus Autodesk Inventor exportierte Excel-Stückliste (.xlsx / .xls / .csv).
