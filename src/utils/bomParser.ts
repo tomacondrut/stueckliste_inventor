@@ -544,6 +544,7 @@ export function isEffectiveBeistellteil(
   includeDoc: boolean
 ): boolean {
   if (!includeDoc && item.isDoc) return false;
+  if (item.totalAnzahl <= 0) return false;
   if (!isItemBeistellteil(item, config)) return false;
   return getBeistellteilAncestor(item, bom, config, includeDoc) === null;
 }
@@ -613,6 +614,7 @@ export function evaluateFilterVisibility(
     }
 
     if (bomBuyerFilter !== null) {
+      if (item.totalAnzahl <= 0) return false;
       if (!isItemBeistellteil(item, beistellConfig)) return false;
       const bId = getItemBuyerId(item, beistellConfig);
       if (!matchesBuyerFilter(bId, [bomBuyerFilter])) return false;
@@ -801,7 +803,10 @@ export function buildFlattenedTree(
     for (const cid of item.childrenIds) {
       if (!visibleIds.has(cid)) continue;
       const childItem = bom.byId[cid];
-      const childSelf = childItem ? isItemBeistellteil(childItem, beistellConfig) : false;
+      const childSelf =
+        childItem && childItem.totalAnzahl > 0
+          ? isItemBeistellteil(childItem, beistellConfig)
+          : false;
       const childSub = computeBeistellFlag(cid);
       if (childSelf || childSub) found = true;
     }
@@ -824,7 +829,7 @@ export function buildFlattenedTree(
       const visChildren = item.childrenIds.filter((cid) => visibleIds.has(cid));
       const hasVisChildren = visChildren.length > 0;
       const isExpanded = hasVisChildren && (autoExpandAll || expandedIds.has(id));
-      const directBeistell = isItemBeistellteil(item, beistellConfig);
+      const directBeistell = item.totalAnzahl > 0 && isItemBeistellteil(item, beistellConfig);
       const effectiveBeistell = directBeistell && coveringAncestor === null;
 
       rows.push({
@@ -1296,6 +1301,9 @@ export function buildBeistellteileByAssembly(
   }
 
   groups.sort((a, b) => {
+    if (sortMode === 'numbering_desc') {
+      return comparePathSegments(b.assemblyItem.pathSegments, a.assemblyItem.pathSegments);
+    }
     if (sortMode === 'alpha_asc' || sortMode === 'alpha_desc') {
       const dir = sortMode === 'alpha_asc' ? 1 : -1;
       const cmp = a.assemblyItem.bezeichnung1.localeCompare(b.assemblyItem.bezeichnung1, 'de', {
@@ -1357,11 +1365,30 @@ export function buildLieferabstimmungGroups(
       if (!directlyMarked && sealingAncestor === null && phantomAncestor === null) continue;
     } else {
       // Standard mode:
-      // 1. Phantom assemblies themselves are NOT listed — instead their contained parts & weldments appear!
+      // 1. Phantom assemblies themselves are NOT listed — instead their contained parts & sub-assemblies appear!
       if (isPhantom) continue;
       // 2. Anything inside a NON-phantom complete Beistell-BG (e.g. Schauklappe) is NOT listed!
       if (sealingAncestor !== null) continue;
-      // 3. Include if directly marked as Beistellteil OR inherited from a Phantom Beistell-BG!
+      // 3. Inside a Phantom Beistell-BG, if an intermediate non-phantom sub-assembly already sits
+      //    between the Phantom ancestor and `item`, that sub-assembly is already listed as a complete unit —
+      //    so skip `item` to prevent double-counting!
+      if (phantomAncestor !== null) {
+        const phantomIdx = item.ancestorPathIds.indexOf(phantomAncestor.id);
+        let coveredBySubAssembly = false;
+        if (phantomIdx >= 0) {
+          for (let ai = phantomIdx + 1; ai < item.ancestorPathIds.length; ai++) {
+            const mid = bom.byId[item.ancestorPathIds[ai]];
+            if (!mid) continue;
+            if (!includeDoc && mid.isDoc) continue;
+            if (!isItemPhantomAssembly(mid, beistellConfig)) {
+              coveredBySubAssembly = true;
+              break;
+            }
+          }
+        }
+        if (coveredBySubAssembly) continue;
+      }
+      // 4. Include if directly marked as Beistellteil OR inherited from a Phantom Beistell-BG!
       if (!directlyMarked && phantomAncestor === null) continue;
     }
 
@@ -1440,8 +1467,7 @@ export function buildLieferabstimmungGroups(
       );
     }
 
-    // Sort items within this supplier according to sortMode
-    const effectiveSort: SortMode = sortMode === 'numbering' ? 'category_asc' : sortMode;
+    // Sort items within this supplier according to the exact requested sortMode
     items.sort((a, b) =>
       compareSortableRecords(
         {
@@ -1464,7 +1490,7 @@ export function buildLieferabstimmungGroups(
           buyerName: buyer?.name ?? '',
           categoryName: getCategoryById(beistellConfig, b.categoryId)?.name ?? '',
         },
-        effectiveSort
+        sortMode
       )
     );
 
@@ -1578,6 +1604,7 @@ export function getFastenerCandidateParts(
 
   for (const item of bom.items) {
     if (!includeDoc && item.isDoc) continue;
+    if (item.totalAnzahl <= 0) continue;
     const key = getPartGroupKey(item);
     const byKw = matchesFastenerKeywords(item, fastenerConfig.keywords);
     const byExtra = extraSet.has(key);

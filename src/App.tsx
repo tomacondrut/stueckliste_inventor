@@ -766,6 +766,7 @@ export function App() {
       savedFilters,
       quickSearch,
       onlyBeistellteile,
+      bomBuyerFilter,
       sortMode,
       currentDepthSlider: clampedDepthSlider,
       expandedIds,
@@ -778,6 +779,7 @@ export function App() {
     savedFilters,
     quickSearch,
     onlyBeistellteile,
+    bomBuyerFilter,
     sortMode,
     clampedDepthSlider,
     expandedIds,
@@ -793,10 +795,10 @@ export function App() {
   );
 
   const handleExportExcel = useCallback(
-    (options: PdfExportOptions) => {
+    async (options: PdfExportOptions) => {
       const ctx = buildExportContext();
       if (!ctx) return;
-      generateSupplierExcel(options, ctx);
+      await generateSupplierExcel(options, ctx);
     },
     [buildExportContext]
   );

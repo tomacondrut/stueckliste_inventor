@@ -9,7 +9,7 @@ interface StagLogo3DProps {
 
 /**
  * Renders the STAG logo with a subtle, machined 3D extruded depth effect
- * and a slow, gentle isometric left-right sway animation.
+ * and a slow, gentle isometric left-right sway animation (without drop shadow).
  */
 export const StagLogo3D: React.FC<StagLogo3DProps> = ({ height = 36, className = '' }) => {
   const isLarge = height >= 46;
@@ -22,15 +22,6 @@ export const StagLogo3D: React.FC<StagLogo3DProps> = ({ height = 36, className =
       aria-label="STAG Bulk Material Technology"
     >
       <div className="stag-logo-3d-pivot">
-        {/* Soft cast depth shadow */}
-        <img
-          src={STAG_LOGO_DATA_URL}
-          alt=""
-          aria-hidden="true"
-          className="stag-logo-3d-shadow"
-          style={{ height }}
-        />
-
         {/* Subtle 3D extrusion layers behind the front face */}
         <img
           src={STAG_LOGO_DATA_URL}

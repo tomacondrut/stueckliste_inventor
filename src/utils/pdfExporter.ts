@@ -27,6 +27,7 @@ import {
   getCategoryById,
   getExpandedIdsForDepth,
   getItemBuyerId,
+  roundQty,
 } from './bomParser';
 
 function runAutoTable(doc: jsPDF, opts: UserOptions): void {
@@ -104,6 +105,7 @@ export interface PdfExportContext {
   savedFilters: SavedFilter[];
   quickSearch: string;
   onlyBeistellteile: boolean;
+  bomBuyerFilter?: string | null;
   sortMode: SortMode;
   currentDepthSlider: number;
   expandedIds: Set<string>;
@@ -160,11 +162,11 @@ export function generateSupplierPdf(
     effectiveListSort
   );
 
-  const totalBeistellPieces = aggregated.reduce((acc, a) => acc + a.totalAnzahl, 0);
+  const totalBeistellPieces = roundQty(aggregated.reduce((acc, a) => acc + a.totalAnzahl, 0));
   const totalBeistellOccurrences = aggregated.reduce((acc, a) => acc + a.occurrencesCount, 0);
-  const totalFastenerPieces = fasteners.reduce((acc, f) => acc + f.totalAnzahl, 0);
+  const totalFastenerPieces = roundQty(fasteners.reduce((acc, f) => acc + f.totalAnzahl, 0));
   const totalLieferParts = lieferabstimmungGroups.reduce((acc, g) => acc + g.uniquePartsCount, 0);
-  const totalLieferPieces = lieferabstimmungGroups.reduce((acc, g) => acc + g.totalPieces, 0);
+  const totalLieferPieces = roundQty(lieferabstimmungGroups.reduce((acc, g) => acc + g.totalPieces, 0));
 
   const isFastenerOnlyReport =
     options.includeFastenersList &&
@@ -1165,7 +1167,8 @@ export function generateSupplierPdf(
       options.fullBomRespectCurrentFilters ? ctx.savedFilters : [],
       options.fullBomRespectCurrentFilters ? ctx.quickSearch : '',
       options.fullBomRespectCurrentFilters ? ctx.onlyBeistellteile : false,
-      ctx.beistellConfig
+      ctx.beistellConfig,
+      options.fullBomRespectCurrentFilters ? (ctx.bomBuyerFilter ?? null) : null
     );
 
     const effectiveExpanded = options.fullBomRespectCurrentDepth

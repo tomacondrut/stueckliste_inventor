@@ -23,7 +23,7 @@ interface PdfExportModalProps {
   activeFiltersCount: number;
   includeDoc: boolean;
   onExportPdf: (options: PdfExportOptions) => void;
-  onExportExcel: (options: PdfExportOptions) => void;
+  onExportExcel: (options: PdfExportOptions) => void | Promise<void>;
   onClose: () => void;
 }
 
@@ -49,6 +49,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   onClose,
 }) => {
   const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const [exportingExcel, setExportingExcel] = useState(false);
   const todayStr = new Date().toLocaleDateString('de-DE');
 
   const scopeText =
@@ -81,7 +82,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     byAssemblySummaryLevel: defaultSummaryLevel,
     includeInstallationLocation: false,
     includeBuyerColumn: p !== 'bandhersteller',
-    listSortMode: defaultSortMode,
+    listSortMode: p === 'lieferabstimmung' && defaultSortMode === 'numbering' ? 'category_asc' : defaultSortMode,
     selectedBuyerIds: null,
     selectedCategoryIds: null,
     includeLieferabstimmung: p === 'lieferabstimmung',
@@ -108,7 +109,10 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       authorName: prev.authorName,
       dateStr: prev.dateStr,
       orientation: prev.orientation,
-      listSortMode: prev.listSortMode,
+      listSortMode:
+        p === 'lieferabstimmung' && prev.listSortMode === 'numbering'
+          ? 'category_asc'
+          : prev.listSortMode,
     }));
   };
 
@@ -777,14 +781,23 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
             <button
               type="button"
               className="btn btn-excel"
-              disabled={!canExport}
-              onClick={() => {
-                onExportExcel(options);
-                setExportStatus('Excel (.xlsx) heruntergeladen');
+              disabled={!canExport || exportingExcel}
+              onClick={async () => {
+                setExportingExcel(true);
+                setExportStatus('Excel wird erstellt…');
+                try {
+                  await onExportExcel(options);
+                  setExportStatus('Excel (.xlsx) heruntergeladen');
+                } catch (err) {
+                  console.error(err);
+                  setExportStatus('Fehler beim Excel-Export');
+                } finally {
+                  setExportingExcel(false);
+                }
               }}
             >
               <FileSpreadsheet size={15} />
-              Excel (.xlsx) exportieren
+              {exportingExcel ? 'Erstelle Excel…' : 'Excel (.xlsx) exportieren'}
             </button>
             <button
               type="button"
