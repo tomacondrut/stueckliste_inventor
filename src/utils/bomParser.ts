@@ -17,6 +17,7 @@ import type {
 } from '../types/bom';
 import {
   CONFIG_SHEET_NAME,
+  COVER_SHEET_NAME,
   extractEmbeddedConfigFromWorkbook,
   type PersistedProjectState,
 } from './storage';
@@ -252,7 +253,42 @@ export function parseBomWithEmbeddedConfig(
 ): { bom: ParsedBom; embeddedConfig: PersistedProjectState | null } {
   const workbook = XLSX.read(buffer, { type: 'array' });
   const embeddedConfig = extractEmbeddedConfigFromWorkbook(workbook);
-  const sheetName = workbook.SheetNames.find((n) => n !== CONFIG_SHEET_NAME);
+
+  // Skip internal config sheet and formatted start/cover sheet; prefer the first
+  // remaining worksheet that actually contains a recognizable BOM header row.
+  const candidateSheets = workbook.SheetNames.filter(
+    (n) => n !== CONFIG_SHEET_NAME && n !== COVER_SHEET_NAME
+  );
+  let sheetName: string | undefined;
+  for (const name of candidateSheets) {
+    const ws = workbook.Sheets[name];
+    if (!ws) continue;
+    const preview: unknown[][] = XLSX.utils.sheet_to_json(ws, {
+      header: 1,
+      defval: '',
+      raw: true,
+      range: 0,
+    });
+    const hasBomHeader = preview.slice(0, 10).some((row) =>
+      Array.isArray(row) &&
+      row.some((cell) => {
+        const norm = normalizeHeader(cell);
+        return (
+          norm === 'objekt' ||
+          norm === 'item' ||
+          norm === 'bauteilnummer' ||
+          norm === 'artikelnummer'
+        );
+      })
+    );
+    if (hasBomHeader) {
+      sheetName = name;
+      break;
+    }
+  }
+  if (!sheetName) {
+    sheetName = candidateSheets[0];
+  }
   if (!sheetName) {
     throw new Error('Die Excel-Datei enthält kein Arbeitsblatt mit Stücklistendaten.');
   }

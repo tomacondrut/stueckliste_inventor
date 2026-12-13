@@ -304,7 +304,7 @@ export function App() {
         if (writeExcel && linkedExcelHandleRef.current && sourceExcelBufferRef.current) {
           const ok = await ensureWritePermission(linkedExcelHandleRef.current);
           if (!ok) throw new Error('Schreibberechtigung für die Excel-Datei wurde nicht erteilt.');
-          const bytes = embedConfigIntoExcelBuffer(sourceExcelBufferRef.current, snapshot);
+          const bytes = await embedConfigIntoExcelBuffer(sourceExcelBufferRef.current, snapshot);
           await writeBytesToFileHandle(linkedExcelHandleRef.current, bytes);
           const copy = new Uint8Array(bytes.byteLength);
           copy.set(bytes);
@@ -459,10 +459,10 @@ export function App() {
     await syncToLinkedHandles({ excel: true });
   }, [bom, syncToLinkedHandles]);
 
-  const handleDownloadEmbeddedExcelFallback = useCallback(() => {
+  const handleDownloadEmbeddedExcelFallback = useCallback(async () => {
     const snapshot = buildCurrentPersistedState();
     if (!snapshot || !bom || !sourceExcelBufferRef.current) return;
-    const bytes = embedConfigIntoExcelBuffer(sourceExcelBufferRef.current, snapshot);
+    const bytes = await embedConfigIntoExcelBuffer(sourceExcelBufferRef.current, snapshot);
     downloadExcelBytesFallback(bytes, bom.fileName);
   }, [bom, buildCurrentPersistedState]);
 

@@ -44,7 +44,7 @@ interface ConfigManagerModalProps {
   onUnlinkJson: () => void;
   onPickExcelAndEmbedSave: () => Promise<void>;
   onSaveExcelNow: () => Promise<void>;
-  onDownloadEmbeddedExcelFallback: () => void;
+  onDownloadEmbeddedExcelFallback: () => Promise<void>;
   onUnlinkExcel: () => void;
   onLoadJsonConfigFile: () => Promise<void>;
   onApplyGlobalProfile: () => void;
@@ -308,11 +308,11 @@ export const ConfigManagerModal: React.FC<ConfigManagerModalProps> = ({
             </div>
 
             <p style={{ margin: 0, fontSize: 12, color: '#166534' }}>
-              Speichert alle Einstellungen unsichtbar im ausgeblendeten Tabellenblatt{' '}
-              <code className="mono">_STKL_CONFIG</code> direkt innerhalb Ihrer Excel-Stückliste.
-              Wenn Sie oder ein Kollege diese Excel-Datei später wieder öffnen, werden alle
-              Beistellteile, Einkäufer, Kategorien und Filter automatisch geladen – ganz ohne
-              separate Konfigurationsdatei!
+              Ergänzt eine formatierte Startseite (<code className="mono">Stücklisten-Manager</code>)
+              mit Direktlink zur Bearbeitungsseite als erstes Tabellenblatt und speichert alle
+              Einstellungen unsichtbar im ausgeblendeten Blatt{' '}
+              <code className="mono">_STKL_CONFIG</code>. Das eigentliche Stücklisten-Tabellenblatt
+              bleibt dabei vollständig unverändert.
             </p>
 
             {linkedExcelTarget && (
@@ -368,8 +368,8 @@ export const ConfigManagerModal: React.FC<ConfigManagerModalProps> = ({
               <button
                 type="button"
                 className="btn btn-sm"
-                disabled={!hasSourceExcelBuffer}
-                onClick={onDownloadEmbeddedExcelFallback}
+                disabled={busy || !hasSourceExcelBuffer}
+                onClick={() => runAction(onDownloadEmbeddedExcelFallback)}
               >
                 <Download size={13} />
                 Quellexcel inkl. Konfiguration herunterladen
