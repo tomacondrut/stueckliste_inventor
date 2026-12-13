@@ -40,6 +40,8 @@ export interface ParsedBom {
   };
 }
 
+export type ConfigScope = 'current_file' | 'global';
+
 export type SortMode =
   | 'numbering'
   | 'numbering_desc'

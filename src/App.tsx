@@ -10,11 +10,11 @@ import {
   ListTree,
   TableProperties,
   FolderKanban,
-  Download,
-  FolderUp,
+  Save,
   Wrench,
   Users,
   Tags,
+  RefreshCw,
 } from 'lucide-react';
 import { StagLogo3D } from './components/StagLogo3D';
 import inventorLogoUrl from './assets/inventor_logo.png';
@@ -26,6 +26,7 @@ import type {
   BomItem,
   Buyer,
   Category,
+  ConfigScope,
   FastenerConfig,
   ParsedBom,
   PdfExportOptions,
@@ -48,17 +49,36 @@ import {
   getExpandedIdsForDepth,
   isItemBeistellteil,
   normalizeBeistellConfig,
-  parseBomArrayBuffer,
+  parseBomWithEmbeddedConfig,
 } from './utils/bomParser';
 import { createDemoBom } from './utils/demoData';
 import { generateSupplierPdf } from './utils/pdfExporter';
 import { generateSupplierExcel } from './utils/excelExporter';
 import {
-  exportProjectConfigJson,
+  buildConfigJsonString,
+  downloadConfigJsonFallback,
+  downloadExcelBytesFallback,
+  embedConfigIntoExcelBuffer,
+  getSuggestedConfigFileName,
+  loadGlobalProjectState,
+  loadPreferredScope,
   loadProjectState,
+  saveGlobalProjectState,
+  savePreferredScope,
   saveProjectState,
   type PersistedProjectState,
 } from './utils/storage';
+import {
+  ensureWritePermission,
+  pickConfigDirectory,
+  pickExcelSaveFile,
+  pickJsonOpenFile,
+  pickJsonSaveFile,
+  supportsFileSystemAccess,
+  writeBytesToFileHandle,
+  writeTextToFileHandle,
+  type FsFileHandle,
+} from './utils/fileSystem';
 import { UploadScreen } from './components/UploadScreen';
 import { BomTreeTable } from './components/BomTreeTable';
 import { BeistellAggregatedView } from './components/BeistellAggregatedView';
@@ -70,6 +90,11 @@ import { BuyerManagerModal } from './components/BuyerManagerModal';
 import { CategoryManagerModal } from './components/CategoryManagerModal';
 import { FastenerFilterModal } from './components/FastenerFilterModal';
 import { PdfExportModal, type PdfModalPreset } from './components/PdfExportModal';
+import {
+  ConfigManagerModal,
+  type LinkedTargetInfo,
+  type SyncStatusKind,
+} from './components/ConfigManagerModal';
 
 export function App() {
   const [bom, setBom] = useState<ParsedBom | null>(null);
@@ -100,90 +125,242 @@ export function App() {
   const [showBuyerModal, setShowBuyerModal] = useState(false);
   const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [showFastenerModal, setShowFastenerModal] = useState(false);
+  const [showConfigModal, setShowConfigModal] = useState(false);
   const [pdfModalPreset, setPdfModalPreset] = useState<PdfModalPreset | null>(null);
+
+  // Configuration scope, embedded source buffer & Auto-Sync state
+  const [configScope, setConfigScope] = useState<ConfigScope>(() => loadPreferredScope());
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(true);
+  const [linkedJsonTarget, setLinkedJsonTarget] = useState<LinkedTargetInfo | null>(null);
+  const [linkedExcelTarget, setLinkedExcelTarget] = useState<LinkedTargetInfo | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatusKind>('idle');
+  const [lastSyncedTime, setLastSyncedTime] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [configSourceNotice, setConfigSourceNotice] = useState<string | null>(null);
+  const [hasSourceExcelBuffer, setHasSourceExcelBuffer] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const configInputRef = useRef<HTMLInputElement | null>(null);
+  const sourceExcelBufferRef = useRef<ArrayBuffer | null>(null);
+  const linkedJsonHandleRef = useRef<FsFileHandle | null>(null);
+  const linkedExcelHandleRef = useRef<FsFileHandle | null>(null);
+  const skipNextAutoSyncRef = useRef<boolean>(false);
 
   const deferredQuickSearch = useDeferredValue(quickSearch);
   const deferredExpandedIds = useDeferredValue(expandedIds);
 
-  // Initialize state when loading a BOM (and restore from localStorage if available)
-  const initializeBom = useCallback((parsed: ParsedBom, prefillDemoBeistell = false) => {
-    setBom(parsed);
-    setErrorMessage(null);
-    setActiveTab('bom');
-    setDepthSlider(1);
-    setExpandedIds(new Set());
-    setQuickSearch('');
-    setOnlyBeistellteile(false);
-    setBomBuyerFilter(null);
+  // Build current PersistedProjectState snapshot
+  const buildCurrentPersistedState = useCallback(
+    (overrideScope?: ConfigScope): PersistedProjectState | null => {
+      if (!bom) return null;
+      return {
+        version: 1,
+        scope: overrideScope ?? configScope,
+        fileName: bom.fileName,
+        includeDoc,
+        savedFilters,
+        beistellConfig,
+        fastenerConfig,
+        updatedAt: Date.now(),
+      };
+    },
+    [bom, configScope, includeDoc, savedFilters, beistellConfig, fastenerConfig]
+  );
 
-    const restored = loadProjectState(parsed.fileName);
-    setActiveBuyerFilter(null);
-    setActiveCategoryFilter(null);
-    setByAssemblySummaryLevel(1);
-    if (restored) {
-      setIncludeDoc(restored.includeDoc);
-      setSavedFilters(restored.savedFilters || []);
-      setBeistellConfig(normalizeBeistellConfig(restored.beistellConfig));
-      setFastenerConfig(restored.fastenerConfig || DEFAULT_FASTENER_CONFIG);
-    } else {
-      setIncludeDoc(false);
-      setSavedFilters([]);
-      setFastenerConfig(DEFAULT_FASTENER_CONFIG);
-      if (prefillDemoBeistell) {
-        // Pre-mark a few realistic supplied parts in the synthetic demo so users see the highlight right away
-        setBeistellConfig({
-          suppliedPartNumbers: ['75501', '78900', '79100', '79110'],
-          suppliedPositions: [],
-          excludedPositions: [],
-          notes: {
-            '78900': 'Beistellung ab Werk inkl. Prüfprotokoll',
-            '75501': 'Anlieferung gemeinsam mit Antriebspaket',
-          },
-          buyers: DEFAULT_BUYERS.map((b) => ({ ...b })),
-          buyerAssignments: {
-            '78900': 'buyer_zukauf_wir',
-            '75501': 'buyer_zwischenlieferant',
-            '79100': 'buyer_zukauf_wir',
-            '79110': 'buyer_zukauf_wir',
-          },
-          categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
-          categoryAssignments: {
-            '78900': 'cat_emsr',
-            '75501': 'cat_mechanik',
-            '79100': 'cat_emsr',
-            '79110': 'cat_emsr',
-          },
-          phantomPartNumbers: [],
-        });
-      } else {
-        setBeistellConfig(createEmptyBeistellConfig());
+  // Initialize state when loading a BOM (embedded Excel config > file-specific/global localStorage)
+  const initializeBom = useCallback(
+    (
+      parsed: ParsedBom,
+      rawBuffer: ArrayBuffer | null,
+      embeddedConfig: PersistedProjectState | null,
+      prefillDemoBeistell = false
+    ) => {
+      sourceExcelBufferRef.current = rawBuffer ? rawBuffer.slice(0) : null;
+      setHasSourceExcelBuffer(Boolean(rawBuffer));
+      // Clear file-specific Excel handle when opening a new workbook (keep global JSON handle if scope is global!)
+      linkedExcelHandleRef.current = null;
+      setLinkedExcelTarget(null);
+      if (configScope !== 'global') {
+        linkedJsonHandleRef.current = null;
+        setLinkedJsonTarget(null);
       }
-    }
-  }, []);
 
-  // Auto-persist project settings to localStorage
+      skipNextAutoSyncRef.current = true;
+      setBom(parsed);
+      setErrorMessage(null);
+      setActiveTab('bom');
+      setDepthSlider(1);
+      setExpandedIds(new Set());
+      setQuickSearch('');
+      setOnlyBeistellteile(false);
+      setBomBuyerFilter(null);
+      setActiveBuyerFilter(null);
+      setActiveCategoryFilter(null);
+      setByAssemblySummaryLevel(1);
+
+      const fileRestored = loadProjectState(parsed.fileName);
+      const globalRestored = loadGlobalProjectState();
+
+      if (embeddedConfig) {
+        setIncludeDoc(Boolean(embeddedConfig.includeDoc));
+        setSavedFilters(Array.isArray(embeddedConfig.savedFilters) ? embeddedConfig.savedFilters : []);
+        setBeistellConfig(normalizeBeistellConfig(embeddedConfig.beistellConfig));
+        setFastenerConfig(embeddedConfig.fastenerConfig || DEFAULT_FASTENER_CONFIG);
+        setConfigScope(embeddedConfig.scope ?? 'current_file');
+        setConfigSourceNotice('Eingebettete Konfiguration aus Excel geladen');
+      } else if (configScope === 'global' && globalRestored) {
+        setIncludeDoc(Boolean(globalRestored.includeDoc));
+        setSavedFilters(Array.isArray(globalRestored.savedFilters) ? globalRestored.savedFilters : []);
+        setBeistellConfig(normalizeBeistellConfig(globalRestored.beistellConfig));
+        setFastenerConfig(globalRestored.fastenerConfig || DEFAULT_FASTENER_CONFIG);
+        setConfigSourceNotice('Globale Konfiguration automatisch angewendet');
+      } else if (fileRestored) {
+        setIncludeDoc(Boolean(fileRestored.includeDoc));
+        setSavedFilters(Array.isArray(fileRestored.savedFilters) ? fileRestored.savedFilters : []);
+        setBeistellConfig(normalizeBeistellConfig(fileRestored.beistellConfig));
+        setFastenerConfig(fileRestored.fastenerConfig || DEFAULT_FASTENER_CONFIG);
+        setConfigSourceNotice(null);
+      } else if (globalRestored && !prefillDemoBeistell) {
+        setIncludeDoc(Boolean(globalRestored.includeDoc));
+        setSavedFilters(Array.isArray(globalRestored.savedFilters) ? globalRestored.savedFilters : []);
+        setBeistellConfig(normalizeBeistellConfig(globalRestored.beistellConfig));
+        setFastenerConfig(globalRestored.fastenerConfig || DEFAULT_FASTENER_CONFIG);
+        setConfigScope('global');
+        setConfigSourceNotice('Globale Konfiguration automatisch angewendet');
+      } else {
+        setIncludeDoc(false);
+        setSavedFilters([]);
+        setFastenerConfig(DEFAULT_FASTENER_CONFIG);
+        setConfigSourceNotice(null);
+        if (prefillDemoBeistell) {
+          setBeistellConfig({
+            suppliedPartNumbers: ['75501', '78900', '79100', '79110'],
+            suppliedPositions: [],
+            excludedPositions: [],
+            notes: {
+              '78900': 'Beistellung ab Werk inkl. Prüfprotokoll',
+              '75501': 'Anlieferung gemeinsam mit Antriebspaket',
+            },
+            buyers: DEFAULT_BUYERS.map((b) => ({ ...b })),
+            buyerAssignments: {
+              '78900': 'buyer_zukauf_wir',
+              '75501': 'buyer_zwischenlieferant',
+              '79100': 'buyer_zukauf_wir',
+              '79110': 'buyer_zukauf_wir',
+            },
+            categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
+            categoryAssignments: {
+              '78900': 'cat_emsr',
+              '75501': 'cat_mechanik',
+              '79100': 'cat_emsr',
+              '79110': 'cat_emsr',
+            },
+            phantomPartNumbers: [],
+          });
+        } else {
+          setBeistellConfig(createEmptyBeistellConfig());
+        }
+      }
+    },
+    [configScope]
+  );
+
+  // Auto-persist project settings to localStorage (per file AND globally when global scope is active)
   useEffect(() => {
-    if (!bom) return;
-    saveProjectState({
-      version: 1,
-      fileName: bom.fileName,
-      includeDoc,
-      savedFilters,
-      beistellConfig,
-      fastenerConfig,
-      updatedAt: Date.now(),
-    });
-  }, [bom, includeDoc, savedFilters, beistellConfig, fastenerConfig]);
+    const snapshot = buildCurrentPersistedState();
+    if (!snapshot) return;
+    savePreferredScope(configScope);
+    if (configScope === 'global') {
+      saveGlobalProjectState(snapshot);
+    } else {
+      saveProjectState(snapshot);
+    }
+  }, [buildCurrentPersistedState, configScope]);
+
+  // Write current configuration to linked disk file handle(s)
+  const syncToLinkedHandles = useCallback(
+    async (
+      targets: { json?: boolean; excel?: boolean },
+      overrideScope?: ConfigScope
+    ): Promise<void> => {
+      const snapshot = buildCurrentPersistedState(overrideScope);
+      if (!snapshot) return;
+
+      const writeJson = Boolean(targets.json && linkedJsonHandleRef.current);
+      const writeExcel = Boolean(
+        targets.excel && linkedExcelHandleRef.current && sourceExcelBufferRef.current
+      );
+      if (!writeJson && !writeExcel) return;
+
+      setSyncStatus('saving');
+      setSyncError(null);
+      try {
+        if (writeJson && linkedJsonHandleRef.current) {
+          const ok = await ensureWritePermission(linkedJsonHandleRef.current);
+          if (!ok) throw new Error('Schreibberechtigung für die JSON-Datei wurde nicht erteilt.');
+          const jsonText = buildConfigJsonString(snapshot);
+          await writeTextToFileHandle(linkedJsonHandleRef.current, jsonText);
+        }
+        if (writeExcel && linkedExcelHandleRef.current && sourceExcelBufferRef.current) {
+          const ok = await ensureWritePermission(linkedExcelHandleRef.current);
+          if (!ok) throw new Error('Schreibberechtigung für die Excel-Datei wurde nicht erteilt.');
+          const bytes = embedConfigIntoExcelBuffer(sourceExcelBufferRef.current, snapshot);
+          await writeBytesToFileHandle(linkedExcelHandleRef.current, bytes);
+          const copy = new Uint8Array(bytes.byteLength);
+          copy.set(bytes);
+          sourceExcelBufferRef.current = copy.buffer;
+        }
+        setSyncStatus('saved');
+        setLastSyncedTime(
+          new Date().toLocaleTimeString('de-DE', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })
+        );
+      } catch (err) {
+        setSyncStatus('error');
+        setSyncError(
+          err instanceof Error
+            ? err.message
+            : 'Automatische Aktualisierung der Datei fehlgeschlagen.'
+        );
+      }
+    },
+    [buildCurrentPersistedState]
+  );
+
+  // Debounced Auto-Sync whenever settings change
+  useEffect(() => {
+    if (!bom || !autoSyncEnabled) return;
+    if (!linkedJsonHandleRef.current && !linkedExcelHandleRef.current) return;
+    if (skipNextAutoSyncRef.current) {
+      skipNextAutoSyncRef.current = false;
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void syncToLinkedHandles({ json: true, excel: true });
+    }, 650);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    bom,
+    autoSyncEnabled,
+    configScope,
+    includeDoc,
+    savedFilters,
+    beistellConfig,
+    fastenerConfig,
+    syncToLinkedHandles,
+  ]);
 
   const handleFileSelected = useCallback(
     async (file: File) => {
       try {
         const buffer = await file.arrayBuffer();
-        const parsed = parseBomArrayBuffer(buffer, file.name);
-        initializeBom(parsed, false);
+        const { bom: parsed, embeddedConfig } = parseBomWithEmbeddedConfig(buffer, file.name);
+        initializeBom(parsed, buffer, embeddedConfig, false);
       } catch (err) {
         const msg =
           err instanceof Error
@@ -197,27 +374,116 @@ export function App() {
 
   const handleLoadDemo = useCallback(() => {
     try {
-      const demo = createDemoBom();
-      initializeBom(demo, true);
+      const { bom: demo, rawBuffer } = createDemoBom();
+      initializeBom(demo, rawBuffer, null, true);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Demo konnte nicht geladen werden.');
     }
   }, [initializeBom]);
 
-  const handleImportConfigJson = useCallback(async (file: File) => {
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as PersistedProjectState;
-      if (parsed && parsed.version === 1) {
-        setIncludeDoc(Boolean(parsed.includeDoc));
-        setSavedFilters(Array.isArray(parsed.savedFilters) ? parsed.savedFilters : []);
-        setBeistellConfig(normalizeBeistellConfig(parsed.beistellConfig));
-        if (parsed.fastenerConfig) setFastenerConfig(parsed.fastenerConfig);
-      }
-    } catch {
-      alert('Die Konfigurationsdatei (JSON) konnte nicht geladen werden.');
+  const applyLoadedConfigObject = useCallback((parsed: PersistedProjectState) => {
+    skipNextAutoSyncRef.current = true;
+    setIncludeDoc(Boolean(parsed.includeDoc));
+    setSavedFilters(Array.isArray(parsed.savedFilters) ? parsed.savedFilters : []);
+    setBeistellConfig(normalizeBeistellConfig(parsed.beistellConfig));
+    if (parsed.fastenerConfig) setFastenerConfig(parsed.fastenerConfig);
+    if (parsed.scope === 'global' || parsed.scope === 'current_file') {
+      setConfigScope(parsed.scope);
     }
   }, []);
+
+  const handleImportConfigJson = useCallback(
+    async (file: File, handle?: FsFileHandle | null) => {
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text) as PersistedProjectState;
+        if (parsed && parsed.version === 1) {
+          applyLoadedConfigObject(parsed);
+          if (handle) {
+            linkedJsonHandleRef.current = handle;
+            setLinkedJsonTarget({ label: handle.name });
+            setSyncStatus('saved');
+            setSyncError(null);
+            setLastSyncedTime(
+              new Date().toLocaleTimeString('de-DE', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              })
+            );
+          }
+          setConfigSourceNotice(`Konfiguration „${file.name}“ geladen`);
+        }
+      } catch {
+        alert('Die Konfigurationsdatei (JSON) konnte nicht geladen werden.');
+      }
+    },
+    [applyLoadedConfigObject]
+  );
+
+  const handlePickJsonDirectoryAndSave = useCallback(
+    async (rawFileName: string) => {
+      const dirHandle = await pickConfigDirectory();
+      if (!dirHandle) return;
+      const safeName = rawFileName.trim().endsWith('.json')
+        ? rawFileName.trim()
+        : `${rawFileName.trim() || 'konfiguration'}.json`;
+      const fileHandle = await dirHandle.getFileHandle(safeName, { create: true });
+      linkedJsonHandleRef.current = fileHandle;
+      setLinkedJsonTarget({ label: fileHandle.name, folderName: dirHandle.name });
+      await syncToLinkedHandles({ json: true });
+    },
+    [syncToLinkedHandles]
+  );
+
+  const handlePickJsonFileAndSave = useCallback(
+    async (rawFileName: string) => {
+      const safeName = rawFileName.trim().endsWith('.json')
+        ? rawFileName.trim()
+        : `${rawFileName.trim() || 'konfiguration'}.json`;
+      const fileHandle = await pickJsonSaveFile(safeName);
+      if (!fileHandle) return;
+      linkedJsonHandleRef.current = fileHandle;
+      setLinkedJsonTarget({ label: fileHandle.name });
+      await syncToLinkedHandles({ json: true });
+    },
+    [syncToLinkedHandles]
+  );
+
+  const handlePickExcelAndEmbedSave = useCallback(async () => {
+    if (!bom || !sourceExcelBufferRef.current) return;
+    const fileHandle = await pickExcelSaveFile(bom.fileName);
+    if (!fileHandle) return;
+    linkedExcelHandleRef.current = fileHandle;
+    setLinkedExcelTarget({ label: fileHandle.name });
+    await syncToLinkedHandles({ excel: true });
+  }, [bom, syncToLinkedHandles]);
+
+  const handleDownloadEmbeddedExcelFallback = useCallback(() => {
+    const snapshot = buildCurrentPersistedState();
+    if (!snapshot || !bom || !sourceExcelBufferRef.current) return;
+    const bytes = embedConfigIntoExcelBuffer(sourceExcelBufferRef.current, snapshot);
+    downloadExcelBytesFallback(bytes, bom.fileName);
+  }, [bom, buildCurrentPersistedState]);
+
+  const handleLoadJsonConfigInteractive = useCallback(async () => {
+    if (supportsFileSystemAccess()) {
+      const picked = await pickJsonOpenFile();
+      if (picked) {
+        await handleImportConfigJson(picked.file, picked.handle);
+      }
+      return;
+    }
+    configInputRef.current?.click();
+  }, [handleImportConfigJson]);
+
+  const handleApplyGlobalProfile = useCallback(() => {
+    const g = loadGlobalProjectState();
+    if (!g) return;
+    applyLoadedConfigObject(g);
+    setConfigScope('global');
+    setConfigSourceNotice('Globales Profil angewendet');
+  }, [applyLoadedConfigObject]);
 
   // Occurrence counts per Bauteilnummer (respecting DOC toggle)
   const partOccurrenceCounts = useMemo(() => {
@@ -821,7 +1087,7 @@ export function App() {
             <h1 className="brand-title">Stücklisten-Manager</h1>
             <p className="brand-subtitle">
               {bom
-                ? `${bom.fileName} · Blatt „${bom.sheetName}“ · ${bom.stats.totalRows} Positionen`
+                ? `${bom.fileName} · Blatt „${bom.sheetName}“ · ${bom.stats.totalRows} Positionen${configSourceNotice ? ` · ${configSourceNotice}` : ''}`
                 : 'Hierarchische Inventor Stücklisten, Beistellteile & Export'}
             </p>
           </div>
@@ -852,30 +1118,52 @@ export function App() {
             <button
               type="button"
               className="btn btn-dark-ghost btn-sm"
-              title="Aktuelle Filter & Beistellteile als JSON-Datei sichern"
-              onClick={() =>
-                exportProjectConfigJson({
-                  version: 1,
-                  fileName: bom.fileName,
-                  includeDoc,
-                  savedFilters,
-                  beistellConfig,
-                  fastenerConfig,
-                  updatedAt: Date.now(),
-                })
-              }
+              title="Konfiguration speichern (Wunschordner, Auto-Sync, Global oder in Quellexcel einbetten)"
+              onClick={() => setShowConfigModal(true)}
             >
-              <Download size={14} />
-              Setup sichern
-            </button>
-            <button
-              type="button"
-              className="btn btn-dark-ghost btn-sm"
-              title="Gespeicherte Filter & Beistellteile (JSON) laden"
-              onClick={() => configInputRef.current?.click()}
-            >
-              <FolderUp size={14} />
-              Setup laden
+              {autoSyncEnabled && (linkedJsonTarget || linkedExcelTarget) ? (
+                <RefreshCw size={14} color="#4ade80" />
+              ) : (
+                <Save size={14} />
+              )}
+              Konfiguration
+              {(linkedJsonTarget || linkedExcelTarget) && autoSyncEnabled && (
+                <span
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    padding: '1px 6px',
+                    borderRadius: 999,
+                    background:
+                      syncStatus === 'error'
+                        ? '#ef4444'
+                        : syncStatus === 'saving'
+                          ? '#f59e0b'
+                          : '#16a34a',
+                    color: '#fff',
+                  }}
+                >
+                  {syncStatus === 'saving'
+                    ? 'Sync…'
+                    : syncStatus === 'error'
+                      ? 'Fehler'
+                      : 'Auto-Sync'}
+                </span>
+              )}
+              {configScope === 'global' && (
+                <span
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                    padding: '1px 6px',
+                    borderRadius: 999,
+                    background: '#0d9488',
+                    color: '#fff',
+                  }}
+                >
+                  Global
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -1372,6 +1660,59 @@ export function App() {
           fastenerConfig={fastenerConfig}
           onChangeConfig={setFastenerConfig}
           onClose={() => setShowFastenerModal(false)}
+        />
+      )}
+
+      {bom && showConfigModal && (
+        <ConfigManagerModal
+          currentFileName={bom.fileName}
+          hasSourceExcelBuffer={hasSourceExcelBuffer}
+          configScope={configScope}
+          hasGlobalProfileInBrowser={loadGlobalProjectState() !== null}
+          autoSyncEnabled={autoSyncEnabled}
+          linkedJsonTarget={linkedJsonTarget}
+          linkedExcelTarget={linkedExcelTarget}
+          syncStatus={syncStatus}
+          lastSyncedTime={lastSyncedTime}
+          syncError={syncError}
+          suggestedJsonFileName={getSuggestedConfigFileName(
+            buildCurrentPersistedState() ?? {
+              version: 1,
+              scope: configScope,
+              fileName: bom.fileName,
+              includeDoc,
+              savedFilters,
+              beistellConfig,
+              fastenerConfig,
+              updatedAt: Date.now(),
+            }
+          )}
+          onChangeScope={(nextScope) => {
+            setConfigScope(nextScope);
+            savePreferredScope(nextScope);
+          }}
+          onToggleAutoSync={setAutoSyncEnabled}
+          onPickJsonDirectoryAndSave={handlePickJsonDirectoryAndSave}
+          onPickJsonFileAndSave={handlePickJsonFileAndSave}
+          onSaveJsonNow={() => syncToLinkedHandles({ json: true })}
+          onDownloadJsonFallback={(fn) => {
+            const snap = buildCurrentPersistedState();
+            if (snap) downloadConfigJsonFallback(snap, fn);
+          }}
+          onUnlinkJson={() => {
+            linkedJsonHandleRef.current = null;
+            setLinkedJsonTarget(null);
+          }}
+          onPickExcelAndEmbedSave={handlePickExcelAndEmbedSave}
+          onSaveExcelNow={() => syncToLinkedHandles({ excel: true })}
+          onDownloadEmbeddedExcelFallback={handleDownloadEmbeddedExcelFallback}
+          onUnlinkExcel={() => {
+            linkedExcelHandleRef.current = null;
+            setLinkedExcelTarget(null);
+          }}
+          onLoadJsonConfigFile={handleLoadJsonConfigInteractive}
+          onApplyGlobalProfile={handleApplyGlobalProfile}
+          onClose={() => setShowConfigModal(false)}
         />
       )}
 

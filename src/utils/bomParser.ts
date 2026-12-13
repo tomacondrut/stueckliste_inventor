@@ -15,6 +15,11 @@ import type {
   SavedFilter,
   SortMode,
 } from '../types/bom';
+import {
+  CONFIG_SHEET_NAME,
+  extractEmbeddedConfigFromWorkbook,
+  type PersistedProjectState,
+} from './storage';
 
 export const BUYER_COLOR_PALETTE: string[] = [
   '#00918e', // STAG Petrol
@@ -238,13 +243,18 @@ function parseNumber(val: unknown): { num: number; raw: string } {
 }
 
 /**
- * Parses an ArrayBuffer of an Inventor Excel/CSV export into a full hierarchical ParsedBom.
+ * Parses an ArrayBuffer of an Inventor Excel/CSV export into a full hierarchical ParsedBom
+ * and also extracts any embedded `_STKL_CONFIG` configuration sheet if present.
  */
-export function parseBomArrayBuffer(buffer: ArrayBuffer, fileName: string): ParsedBom {
+export function parseBomWithEmbeddedConfig(
+  buffer: ArrayBuffer,
+  fileName: string
+): { bom: ParsedBom; embeddedConfig: PersistedProjectState | null } {
   const workbook = XLSX.read(buffer, { type: 'array' });
-  const sheetName = workbook.SheetNames[0];
+  const embeddedConfig = extractEmbeddedConfigFromWorkbook(workbook);
+  const sheetName = workbook.SheetNames.find((n) => n !== CONFIG_SHEET_NAME);
   if (!sheetName) {
-    throw new Error('Die Excel-Datei enthält kein Arbeitsblatt.');
+    throw new Error('Die Excel-Datei enthält kein Arbeitsblatt mit Stücklistendaten.');
   }
   const sheet = workbook.Sheets[sheetName];
   const rawRows: unknown[][] = XLSX.utils.sheet_to_json(sheet, {
@@ -440,7 +450,7 @@ export function parseBomArrayBuffer(buffer: ArrayBuffer, fileName: string): Pars
     if (item.bauteilnummer) uniqueParts.add(item.bauteilnummer);
   }
 
-  return {
+  const bom: ParsedBom = {
     fileName,
     sheetName,
     items,
@@ -457,6 +467,12 @@ export function parseBomArrayBuffer(buffer: ArrayBuffer, fileName: string): Pars
       topLevelCount: rootIds.length,
     },
   };
+
+  return { bom, embeddedConfig };
+}
+
+export function parseBomArrayBuffer(buffer: ArrayBuffer, fileName: string): ParsedBom {
+  return parseBomWithEmbeddedConfig(buffer, fileName).bom;
 }
 
 export function roundQty(n: number): number {

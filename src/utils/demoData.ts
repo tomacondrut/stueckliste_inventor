@@ -6,7 +6,7 @@ import type { ParsedBom } from '../types/bom';
  * Generates a realistic synthetic Inventor BOM (Förderband / Maschinenbau)
  * so users on GitHub Pages can explore all features immediately without uploading a file.
  */
-export function createDemoBom(): ParsedBom {
+export function createDemoBom(): { bom: ParsedBom; rawBuffer: ArrayBuffer } {
   const rows: (string | number)[][] = [
     ['Objekt', 'Bauteilnummer', 'ANZAHL', '', 'ROT_BEZEICHNUNG1', 'ROT_BEZEICHNUNG2', 'ROT_BESCHREIBUNG'],
     ['1', '50100', 1, '', 'Spannstation mont', 'FB-USS-1200', '1650×1850×1120'],
@@ -56,5 +56,8 @@ export function createDemoBom(): ParsedBom {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Stückliste');
   const out = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
-  return parseBomArrayBuffer(out, 'Demo-Förderband_FB1200_Stückliste.xlsx');
+  return {
+    bom: parseBomArrayBuffer(out, 'Demo-Förderband_FB1200_Stückliste.xlsx'),
+    rawBuffer: out,
+  };
 }
