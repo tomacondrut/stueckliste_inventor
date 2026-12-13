@@ -7,6 +7,8 @@ export interface PersistedProjectState {
   version: 1;
   scope: ConfigScope;
   fileName: string;
+  /** Stable identifier linking an embedded Excel container to its browser FileSystemFileHandle */
+  containerId?: string;
   includeDoc: boolean;
   savedFilters: SavedFilter[];
   beistellConfig: BeistellteilConfig;
@@ -54,6 +56,30 @@ export function getEditorAppUrl(): string {
 const STORAGE_PREFIX = 'inventor_bom_tool_v1::';
 const GLOBAL_STORAGE_KEY = 'inventor_bom_tool_v1::__GLOBAL_CONFIG__';
 const PREF_SCOPE_KEY = 'inventor_bom_tool_v1::__LAST_SCOPE__';
+
+export function generateContainerId(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+    }
+  } catch {
+    // Fallback below
+  }
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function buildContainerEditorUrl(
+  containerId: string,
+  fileName: string,
+  baseUrl?: string
+): string {
+  const base = (baseUrl || getEditorAppUrl()).split('?')[0].split('#')[0];
+  const params = new URLSearchParams();
+  if (containerId) params.set('container', containerId);
+  if (fileName) params.set('file', fileName);
+  const qs = params.toString();
+  return qs ? `${base}?${qs}` : base;
+}
 
 export function getStorageKey(fileName: string): string {
   return `${STORAGE_PREFIX}${fileName.trim().toLowerCase()}`;
@@ -290,7 +316,8 @@ function populateCoverSheet(
   ws: ExcelJS.Worksheet,
   state: PersistedProjectState,
   primaryContentSheetName: string | null,
-  editorUrl: string,
+  deepLinkUrl: string,
+  displayBaseUrl: string,
   reusableLogoImageId?: number
 ): void {
   ws.views = [{ showGridLines: false }];
@@ -403,8 +430,8 @@ function populateCoverSheet(
   const cBtn = ws.getCell('B7');
   cBtn.value = {
     text: '▶   STAG Stücklisten-Manager jetzt im Browser öffnen',
-    hyperlink: editorUrl,
-    tooltip: `Bearbeitungsseite öffnen: ${editorUrl}`,
+    hyperlink: deepLinkUrl,
+    tooltip: `Bearbeitungsseite öffnen & Datei direkt laden: ${displayBaseUrl}`,
   };
   cBtn.font = {
     name: 'Calibri',
@@ -425,9 +452,9 @@ function populateCoverSheet(
 
   const cUrl = ws.getCell('B8');
   cUrl.value = {
-    text: editorUrl,
-    hyperlink: editorUrl,
-    tooltip: `Direktlink: ${editorUrl}`,
+    text: displayBaseUrl,
+    hyperlink: deepLinkUrl,
+    tooltip: `Direktlink inkl. Datei-Verknüpfung: ${displayBaseUrl}`,
   };
   cUrl.font = {
     name: 'Calibri',
@@ -440,7 +467,7 @@ function populateCoverSheet(
 
   const cTip = ws.getCell('B9');
   cTip.value =
-    'Tipp: Öffnen Sie den Link im Browser und ziehen Sie diese Excel-Datei per Drag & Drop hinein.';
+    'Tipp: Auf bekannten Geräten (Chrome/Edge) wird diese Excel-Datei beim Klick automatisch bzw. mit 1 Klick geladen.';
   cTip.font = { name: 'Calibri', size: 9.5, italic: true, color: { argb: COVER_COLOR.slate } };
   cTip.alignment = { vertical: 'middle', horizontal: 'center' };
 
@@ -684,7 +711,13 @@ export async function embedConfigIntoExcelBuffer(
   editorUrl?: string
 ): Promise<Uint8Array> {
   const wb = await loadWorkbookForEmbedding(sourceExcelBuffer);
-  const resolvedUrl = editorUrl || getEditorAppUrl();
+  const resolvedBaseUrl = (editorUrl || getEditorAppUrl()).split('?')[0].split('#')[0];
+  const containerId = state.containerId || generateContainerId();
+  const stateWithContainer: PersistedProjectState = {
+    ...state,
+    containerId,
+  };
+  const deepLinkUrl = buildContainerEditorUrl(containerId, state.fileName, resolvedBaseUrl);
 
   // Remove previously generated cover / config sheets so repeated saves stay idempotent
   // while all original BOM content sheets remain completely untouched.
@@ -705,26 +738,72 @@ export async function embedConfigIntoExcelBuffer(
     wb.removeWorksheet(existingConfig.id);
   }
 
-  // Keep reference to the untouched original content sheet(s) in their exact existing order
+  // Keep reference to the untouched original content sheet(s) in their exact existing order.
+  // IMPORTANT: Fix ExcelJS's `<sheetFormatPr customHeight="1"/>` bug on loaded sheets that lacked
+  // an explicit `defaultRowHeight` (e.g. SheetJS-saved files), because ECMA-376 requires `defaultRowHeight`
+  // whenever `<sheetFormatPr>` is emitted; omitting it causes Excel to report an XML error on sheet1.xml!
   const originalSheets = [...wb.worksheets];
+  for (const sheet of originalSheets) {
+    if (
+      !sheet.properties.defaultRowHeight ||
+      Number.isNaN(sheet.properties.defaultRowHeight) ||
+      sheet.properties.defaultRowHeight <= 0
+    ) {
+      sheet.properties.defaultRowHeight = 15;
+    }
+    if (
+      sheet.properties.dyDescent === undefined ||
+      Number.isNaN(sheet.properties.dyDescent) ||
+      sheet.properties.dyDescent <= 0 ||
+      sheet.properties.dyDescent > 10
+    ) {
+      sheet.properties.dyDescent = 0.25;
+    }
+  }
   const primaryContentSheetName = originalSheets[0]?.name ?? null;
 
   // 1. Add formatted start / cover sheet with clickable link to the web editor
   const coverWs = wb.addWorksheet(COVER_SHEET_NAME, {
-    properties: { tabColor: { argb: COVER_COLOR.petrol } },
+    properties: {
+      tabColor: { argb: COVER_COLOR.petrol },
+      defaultRowHeight: 15,
+      dyDescent: 0.25,
+    },
     pageSetup: {
       paperSize: 9,
       orientation: 'landscape',
       fitToPage: true,
       fitToWidth: 1,
       fitToHeight: 1,
+      horizontalDpi: 300,
+      verticalDpi: 300,
     },
   });
-  populateCoverSheet(wb, coverWs, state, primaryContentSheetName, resolvedUrl, reusableLogoImageId);
+  populateCoverSheet(
+    wb,
+    coverWs,
+    stateWithContainer,
+    primaryContentSheetName,
+    deepLinkUrl,
+    resolvedBaseUrl,
+    reusableLogoImageId
+  );
 
   // 2. Add hidden `_STKL_CONFIG` sheet containing the serialized configuration JSON
-  const configWs = wb.addWorksheet(CONFIG_SHEET_NAME, { state: 'hidden' });
-  const json = buildConfigJsonString(state);
+  const configWs = wb.addWorksheet(CONFIG_SHEET_NAME, {
+    state: 'hidden',
+    properties: {
+      defaultRowHeight: 15,
+      dyDescent: 0.25,
+    },
+    pageSetup: {
+      paperSize: 9,
+      orientation: 'portrait',
+      horizontalDpi: 300,
+      verticalDpi: 300,
+    },
+  });
+  const json = buildConfigJsonString(stateWithContainer);
   configWs.getCell(1, 1).value = CONFIG_MAGIC_HEADER;
   let chunkRow = 2;
   for (let i = 0; i < json.length; i += CHUNK_SIZE) {

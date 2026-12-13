@@ -59,6 +59,7 @@ import {
   downloadConfigJsonFallback,
   downloadExcelBytesFallback,
   embedConfigIntoExcelBuffer,
+  generateContainerId,
   getSuggestedConfigFileName,
   loadGlobalProjectState,
   loadPreferredScope,
@@ -69,17 +70,23 @@ import {
   type PersistedProjectState,
 } from './utils/storage';
 import {
+  ensureReadPermission,
   ensureWritePermission,
+  loadContainerFileHandle,
   pickConfigDirectory,
+  pickExcelOpenFile,
   pickExcelSaveFile,
   pickJsonOpenFile,
   pickJsonSaveFile,
+  queryReadPermission,
+  saveContainerFileHandle,
   supportsFileSystemAccess,
+  supportsOpenFilePicker,
   writeBytesToFileHandle,
   writeTextToFileHandle,
   type FsFileHandle,
 } from './utils/fileSystem';
-import { UploadScreen } from './components/UploadScreen';
+import { UploadScreen, type PendingContainerLaunch } from './components/UploadScreen';
 import { BomTreeTable } from './components/BomTreeTable';
 import { BeistellAggregatedView } from './components/BeistellAggregatedView';
 import { BeistellByAssemblyView } from './components/BeistellByAssemblyView';
@@ -138,12 +145,16 @@ export function App() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [configSourceNotice, setConfigSourceNotice] = useState<string | null>(null);
   const [hasSourceExcelBuffer, setHasSourceExcelBuffer] = useState<boolean>(false);
+  const [pendingContainerLaunch, setPendingContainerLaunch] =
+    useState<PendingContainerLaunch | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const configInputRef = useRef<HTMLInputElement | null>(null);
   const sourceExcelBufferRef = useRef<ArrayBuffer | null>(null);
+  const containerIdRef = useRef<string | null>(null);
   const linkedJsonHandleRef = useRef<FsFileHandle | null>(null);
   const linkedExcelHandleRef = useRef<FsFileHandle | null>(null);
+  const pendingContainerHandleRef = useRef<FsFileHandle | null>(null);
   const skipNextAutoSyncRef = useRef<boolean>(false);
 
   const deferredQuickSearch = useDeferredValue(quickSearch);
@@ -153,10 +164,14 @@ export function App() {
   const buildCurrentPersistedState = useCallback(
     (overrideScope?: ConfigScope): PersistedProjectState | null => {
       if (!bom) return null;
+      if (!containerIdRef.current) {
+        containerIdRef.current = generateContainerId();
+      }
       return {
         version: 1,
         scope: overrideScope ?? configScope,
         fileName: bom.fileName,
+        containerId: containerIdRef.current,
         includeDoc,
         savedFilters,
         beistellConfig,
@@ -173,16 +188,46 @@ export function App() {
       parsed: ParsedBom,
       rawBuffer: ArrayBuffer | null,
       embeddedConfig: PersistedProjectState | null,
-      prefillDemoBeistell = false
+      prefillDemoBeistell = false,
+      sourceHandle?: FsFileHandle | null,
+      overrideContainerId?: string | null
     ) => {
       sourceExcelBufferRef.current = rawBuffer ? rawBuffer.slice(0) : null;
       setHasSourceExcelBuffer(Boolean(rawBuffer));
-      // Clear file-specific Excel handle when opening a new workbook (keep global JSON handle if scope is global!)
-      linkedExcelHandleRef.current = null;
-      setLinkedExcelTarget(null);
+
+      const resolvedContainerId =
+        embeddedConfig?.containerId || overrideContainerId || generateContainerId();
+      containerIdRef.current = resolvedContainerId;
+
+      // Clear or bind file-specific Excel handle when opening a workbook
+      if (sourceHandle && embeddedConfig && sourceHandle.name.toLowerCase().endsWith('.xlsx')) {
+        linkedExcelHandleRef.current = sourceHandle;
+        setLinkedExcelTarget({ label: sourceHandle.name });
+      } else {
+        linkedExcelHandleRef.current = null;
+        setLinkedExcelTarget(null);
+      }
+      if (sourceHandle) {
+        void saveContainerFileHandle(resolvedContainerId, parsed.fileName, sourceHandle);
+        if (sourceHandle.name !== parsed.fileName) {
+          void saveContainerFileHandle(resolvedContainerId, sourceHandle.name, sourceHandle);
+        }
+      }
       if (configScope !== 'global') {
         linkedJsonHandleRef.current = null;
         setLinkedJsonTarget(null);
+      }
+
+      // Clear any deep-link launch banner & clean URL query parameters
+      pendingContainerHandleRef.current = null;
+      setPendingContainerLaunch(null);
+      try {
+        if (window.location.search) {
+          const cleanUrl = `${window.location.origin}${window.location.pathname}${window.location.hash}`;
+          window.history.replaceState({}, '', cleanUrl);
+        }
+      } catch {
+        // Ignore history API errors
       }
 
       skipNextAutoSyncRef.current = true;
@@ -306,6 +351,18 @@ export function App() {
           if (!ok) throw new Error('Schreibberechtigung für die Excel-Datei wurde nicht erteilt.');
           const bytes = await embedConfigIntoExcelBuffer(sourceExcelBufferRef.current, snapshot);
           await writeBytesToFileHandle(linkedExcelHandleRef.current, bytes);
+          void saveContainerFileHandle(
+            snapshot.containerId,
+            linkedExcelHandleRef.current.name,
+            linkedExcelHandleRef.current
+          );
+          if (snapshot.fileName !== linkedExcelHandleRef.current.name) {
+            void saveContainerFileHandle(
+              snapshot.containerId,
+              snapshot.fileName,
+              linkedExcelHandleRef.current
+            );
+          }
           const copy = new Uint8Array(bytes.byteLength);
           copy.set(bytes);
           sourceExcelBufferRef.current = copy.buffer;
@@ -356,11 +413,15 @@ export function App() {
   ]);
 
   const handleFileSelected = useCallback(
-    async (file: File) => {
+    async (
+      file: File,
+      sourceHandle?: FsFileHandle | null,
+      overrideContainerId?: string | null
+    ) => {
       try {
         const buffer = await file.arrayBuffer();
         const { bom: parsed, embeddedConfig } = parseBomWithEmbeddedConfig(buffer, file.name);
-        initializeBom(parsed, buffer, embeddedConfig, false);
+        initializeBom(parsed, buffer, embeddedConfig, false, sourceHandle, overrideContainerId);
       } catch (err) {
         const msg =
           err instanceof Error
@@ -371,6 +432,135 @@ export function App() {
     },
     [initializeBom]
   );
+
+  const handleOpenExcelFileInteractive = useCallback(
+    async (overrideContainerId?: string | null) => {
+      if (supportsOpenFilePicker()) {
+        try {
+          const picked = await pickExcelOpenFile();
+          if (picked) {
+            await handleFileSelected(picked.file, picked.handle, overrideContainerId);
+          }
+          return;
+        } catch (err) {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : 'Die Excel-Datei konnte nicht geöffnet werden.';
+          setErrorMessage(msg);
+          return;
+        }
+      }
+      fileInputRef.current?.click();
+    },
+    [handleFileSelected]
+  );
+
+  // Startup check: if opened from an Excel container cover link (?container=...&file=...),
+  // automatically look up the persisted FileSystemFileHandle in IndexedDB.
+  useEffect(() => {
+    let cancelled = false;
+    const params = new URLSearchParams(window.location.search);
+    const containerId = params.get('container')?.trim() || null;
+    const fileName = params.get('file')?.trim() || '';
+    if (!containerId && !fileName) return;
+
+    setPendingContainerLaunch({
+      containerId,
+      fileName: fileName || 'Excel-Stückliste (.xlsx)',
+      hasSavedHandle: false,
+      checking: true,
+      opening: false,
+      error: null,
+    });
+
+    (async () => {
+      const record = await loadContainerFileHandle(containerId, fileName);
+      if (cancelled) return;
+      if (record?.handle) {
+        pendingContainerHandleRef.current = record.handle;
+        const perm = await queryReadPermission(record.handle);
+        if (cancelled) return;
+        if (perm === 'granted') {
+          try {
+            const file = await record.handle.getFile();
+            if (cancelled) return;
+            await handleFileSelected(file, record.handle, containerId);
+            return;
+          } catch {
+            // Fall through to 1-click button if file moved or needs re-selection
+          }
+        }
+        setPendingContainerLaunch({
+          containerId,
+          fileName: record.fileName || fileName || record.handle.name,
+          hasSavedHandle: true,
+          checking: false,
+          opening: false,
+          error: null,
+        });
+      } else {
+        setPendingContainerLaunch({
+          containerId,
+          fileName: fileName || 'Excel-Stückliste (.xlsx)',
+          hasSavedHandle: false,
+          checking: false,
+          opening: false,
+          error: null,
+        });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [handleFileSelected]);
+
+  const handleOpenPendingContainer = useCallback(async () => {
+    if (!pendingContainerLaunch) return;
+    const savedHandle = pendingContainerHandleRef.current;
+    if (savedHandle && pendingContainerLaunch.hasSavedHandle) {
+      setPendingContainerLaunch((prev) => (prev ? { ...prev, opening: true, error: null } : null));
+      try {
+        // Try readwrite first (so Auto-Sync works right away), fall back to read-only
+        let granted = await ensureWritePermission(savedHandle);
+        if (!granted) {
+          granted = await ensureReadPermission(savedHandle);
+        }
+        if (!granted) {
+          setPendingContainerLaunch((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  opening: false,
+                  error: 'Der Dateizugriff wurde nicht freigegeben. Bitte erneut versuchen oder Datei manuell auswählen.',
+                }
+              : null
+          );
+          return;
+        }
+        const file = await savedHandle.getFile();
+        await handleFileSelected(file, savedHandle, pendingContainerLaunch.containerId);
+      } catch {
+        // File might have been moved/renamed — offer one-time re-selection
+        pendingContainerHandleRef.current = null;
+        setPendingContainerLaunch((prev) =>
+          prev
+            ? {
+                ...prev,
+                hasSavedHandle: false,
+                opening: false,
+                error:
+                  'Die gespeicherte Datei wurde am ursprünglichen Ort nicht gefunden (evtl. verschoben oder umbenannt). Bitte einmalig neu auswählen.',
+              }
+            : null
+        );
+      }
+      return;
+    }
+
+    await handleOpenExcelFileInteractive(pendingContainerLaunch.containerId);
+  }, [pendingContainerLaunch, handleFileSelected, handleOpenExcelFileInteractive]);
 
   const handleLoadDemo = useCallback(() => {
     try {
@@ -1276,7 +1466,7 @@ export function App() {
             <button
               type="button"
               className="btn btn-dark-ghost btn-sm"
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => void handleOpenExcelFileInteractive()}
             >
               <Upload size={14} />
               Neue Stückliste
@@ -1307,8 +1497,19 @@ export function App() {
       {!bom ? (
         <UploadScreen
           onFileSelected={handleFileSelected}
+          onOpenFileInteractive={
+            supportsOpenFilePicker()
+              ? () => void handleOpenExcelFileInteractive(pendingContainerLaunch?.containerId)
+              : undefined
+          }
           onLoadDemo={handleLoadDemo}
           errorMessage={errorMessage}
+          pendingContainerLaunch={pendingContainerLaunch}
+          onOpenPendingContainer={() => void handleOpenPendingContainer()}
+          onDismissPendingContainer={() => {
+            pendingContainerHandleRef.current = null;
+            setPendingContainerLaunch(null);
+          }}
         />
       ) : (
         <main className="workspace">

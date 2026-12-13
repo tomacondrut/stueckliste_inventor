@@ -7,20 +7,40 @@ import {
   FileDown,
   ShieldCheck,
   Play,
+  Link2,
+  FolderOpen,
+  X,
 } from 'lucide-react';
 import { StagLogo3D } from './StagLogo3D';
 import inventorLogoUrl from '../assets/inventor_logo.png';
 
+export interface PendingContainerLaunch {
+  containerId: string | null;
+  fileName: string;
+  hasSavedHandle: boolean;
+  checking: boolean;
+  opening: boolean;
+  error: string | null;
+}
+
 interface UploadScreenProps {
   onFileSelected: (file: File) => void;
+  onOpenFileInteractive?: () => void;
   onLoadDemo: () => void;
   errorMessage: string | null;
+  pendingContainerLaunch?: PendingContainerLaunch | null;
+  onOpenPendingContainer?: () => void;
+  onDismissPendingContainer?: () => void;
 }
 
 export const UploadScreen: React.FC<UploadScreenProps> = ({
   onFileSelected,
+  onOpenFileInteractive,
   onLoadDemo,
   errorMessage,
+  pendingContainerLaunch,
+  onOpenPendingContainer,
+  onDismissPendingContainer,
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -28,6 +48,14 @@ export const UploadScreen: React.FC<UploadScreenProps> = ({
   const handleFiles = (files: FileList | null) => {
     if (!files || files.length === 0) return;
     onFileSelected(files[0]);
+  };
+
+  const triggerOpenFile = () => {
+    if (onOpenFileInteractive) {
+      onOpenFileInteractive();
+    } else {
+      inputRef.current?.click();
+    }
   };
 
   return (
@@ -52,9 +80,86 @@ export const UploadScreen: React.FC<UploadScreenProps> = ({
           </p>
         </div>
 
+        {pendingContainerLaunch && (
+          <div
+            style={{
+              background: '#e6f5f4',
+              border: '2px solid #00918e',
+              borderRadius: 12,
+              padding: '16px 18px',
+              marginBottom: 16,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#006e6c', fontWeight: 700, fontSize: 14 }}>
+                <Link2 size={17} />
+                {pendingContainerLaunch.checking
+                  ? 'Verknüpfte Excel-Datei wird gesucht…'
+                  : pendingContainerLaunch.hasSavedHandle
+                    ? 'Verknüpfte Excel-Datei bereit zum Öffnen'
+                    : 'Aus Excel-Link gestartet – Datei einmalig verknüpfen'}
+              </div>
+              {onDismissPendingContainer && (
+                <button
+                  type="button"
+                  className="btn-icon"
+                  title="Hinweis schließen"
+                  onClick={onDismissPendingContainer}
+                  style={{ color: '#006e6c' }}
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+
+            <div style={{ fontSize: 13, color: '#181716' }}>
+              Datei: <strong className="mono">{pendingContainerLaunch.fileName || 'Excel-Stückliste (.xlsx)'}</strong>
+            </div>
+
+            <div style={{ fontSize: 12, color: '#475569', lineHeight: 1.45 }}>
+              {pendingContainerLaunch.checking
+                ? 'Prüfe gespeicherte Browser-Verknüpfung…'
+                : pendingContainerLaunch.hasSavedHandle
+                  ? 'Die Datei ist auf diesem Gerät bereits verknüpft. Ein Klick genügt, um sie direkt zu laden – inkl. eingebetteter Konfiguration und Auto-Sync.'
+                  : 'Aus Browser-Sicherheitsgründen darf eine Webseite lokale Dateien nicht ohne Ihre Freigabe lesen. Wählen Sie diese Datei einmalig aus – danach öffnet sie beim Klick aus Excel direkt per 1 Klick.'}
+            </div>
+
+            {pendingContainerLaunch.error && (
+              <div className="error-banner" style={{ margin: 0 }}>
+                {pendingContainerLaunch.error}
+              </div>
+            )}
+
+            {!pendingContainerLaunch.checking && onOpenPendingContainer && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={pendingContainerLaunch.opening}
+                  onClick={onOpenPendingContainer}
+                >
+                  {pendingContainerLaunch.hasSavedHandle ? (
+                    <FileSpreadsheet size={15} />
+                  ) : (
+                    <FolderOpen size={15} />
+                  )}
+                  {pendingContainerLaunch.opening
+                    ? 'Wird geöffnet…'
+                    : pendingContainerLaunch.hasSavedHandle
+                      ? `„${pendingContainerLaunch.fileName}“ jetzt direkt öffnen`
+                      : `„${pendingContainerLaunch.fileName}“ auswählen & verknüpfen`}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         <div
           className={`dropzone ${dragging ? 'dragging' : ''}`}
-          onClick={() => inputRef.current?.click()}
+          onClick={triggerOpenFile}
           onDragOver={(e) => {
             e.preventDefault();
             setDragging(true);
@@ -82,7 +187,7 @@ export const UploadScreen: React.FC<UploadScreenProps> = ({
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => inputRef.current?.click()}
+              onClick={triggerOpenFile}
             >
               <FileSpreadsheet size={16} />
               Excel-Datei öffnen
