@@ -1255,6 +1255,10 @@ export function App() {
     });
   }, []);
 
+  const handleToggleAllowDoubleCounting = useCallback((allow: boolean) => {
+    setBeistellConfig((prev) => ({ ...prev, allowDoubleCounting: allow }));
+  }, []);
+
   const handleRemoveAggregated = useCallback(
     (agg: AggregatedBeistellteil) => {
       if (agg.bauteilnummer) {
@@ -1849,6 +1853,8 @@ export function App() {
               onAssignBuyer={handleAssignBuyerKey}
               onAssignCategory={handleAssignCategoryKey}
               onTogglePhantomPart={handleTogglePhantomPart}
+              allowDoubleCounting={Boolean(beistellConfig.allowDoubleCounting)}
+              onToggleAllowDoubleCounting={handleToggleAllowDoubleCounting}
               affectedAssembliesCount={filteredByAssemblyBeistellteile.length}
               onUpdateNote={handleUpdateNote}
               onRemoveAggregated={handleRemoveAggregated}
@@ -1877,6 +1883,8 @@ export function App() {
               onAssignCategory={handleAssignCategoryKey}
               onUpdateNote={handleUpdateNote}
               onTogglePhantomPart={handleTogglePhantomPart}
+              allowDoubleCounting={Boolean(beistellConfig.allowDoubleCounting)}
+              onToggleAllowDoubleCounting={handleToggleAllowDoubleCounting}
               onRemoveEntry={handleRemoveAssemblyEntry}
               onOpenBeistellModal={() => setShowBeistellModal(true)}
               onOpenBuyerManager={() => setShowBuyerModal(true)}

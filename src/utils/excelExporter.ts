@@ -16,12 +16,15 @@ import {
   buildFlattenedTree,
   buildLieferabstimmungGroups,
   evaluateFilterVisibility,
+  formatPhantomContainedPartsText,
   getBeistellteilNote,
   getBuyerById,
   getCategoryById,
   getExpandedIdsForDepth,
   getItemBuyerId,
   getItemCategoryId,
+  getPhantomContainedParts,
+  isItemPhantomAssembly,
   roundQty,
 } from './bomParser';
 import type { PdfExportContext } from './pdfExporter';
@@ -690,7 +693,11 @@ export async function buildSupplierExcelWorkbook(
         idx + 1,
         agg.bauteilnummer || '-',
         agg.bezeichnung1 || '-',
-        agg.isAssembly ? 'Komplett-Baugruppe' : 'Einzelteil',
+        agg.isPhantom
+          ? 'Phantombaugruppe'
+          : agg.isAssembly
+            ? 'Komplett-Baugruppe'
+            : 'Einzelteil',
         agg.bezeichnung2 || '',
         agg.beschreibung || '',
       ];
@@ -709,16 +716,22 @@ export async function buildSupplierExcelWorkbook(
         }
         values.push(usageLines.join('\n'));
       }
-      values.push(agg.note || '');
+      const phantomNoteText =
+        agg.isPhantom && agg.phantomChildren.length > 0
+          ? formatPhantomContainedPartsText(agg.phantomChildren)
+          : '';
+      values.push([agg.note, phantomNoteText].filter(Boolean).join('\n'));
       sumAgg = roundQty(sumAgg + agg.totalAnzahl);
 
       const row = wsAgg.getRow(rIdx);
       row.height = estimateRowHeight(values, estWidths);
-      const rowBg = agg.isAssembly
-        ? COLOR.amberSoft
-        : rIdx % 2 === 1
-          ? COLOR.zebraAmber
-          : COLOR.white;
+      const rowBg = agg.isPhantom
+        ? 'FFFAF5FF'
+        : agg.isAssembly
+          ? COLOR.amberSoft
+          : rIdx % 2 === 1
+            ? COLOR.zebraAmber
+            : COLOR.white;
 
       values.forEach((v, cIdx) => {
         const cell = row.getCell(cIdx + 1);
@@ -734,16 +747,18 @@ export async function buildSupplierExcelWorkbook(
         cell.font = {
           name: 'Calibri',
           size: 10,
-          bold: Boolean(colSpec.bold) || (agg.isAssembly && cIdx === 2),
+          bold: Boolean(colSpec.bold) || (agg.isAssembly && cIdx === 2) || (agg.isPhantom && cIdx === 3),
           color: {
             argb:
-              cIdx === buyerColIdx
-                ? buyerArgb
-                : cIdx === catColIdx
-                  ? catArgb
-                  : cIdx === qtyColIdx
-                    ? COLOR.amberDark
-                    : COLOR.anthrazit,
+              agg.isPhantom && cIdx === 3
+                ? 'FF6B21A8'
+                : cIdx === buyerColIdx
+                  ? buyerArgb
+                  : cIdx === catColIdx
+                    ? catArgb
+                    : cIdx === qtyColIdx
+                      ? COLOR.amberDark
+                      : COLOR.anthrazit,
           },
         };
         if (colSpec.isNumeric && typeof v === 'number') {
@@ -815,6 +830,16 @@ export async function buildSupplierExcelWorkbook(
         const buyerArgb = hexToArgb(buyer?.color, COLOR.muted);
         const catArgb = hexToArgb(cat?.color, COLOR.muted);
 
+        const asmSuffix = entry.isPhantom
+          ? ' [Phantombaugruppe]'
+          : entry.isCompleteAssembly
+            ? ' [Komplett-BG]'
+            : '';
+        const phantomNoteText =
+          entry.isPhantom && entry.phantomChildren.length > 0
+            ? formatPhantomContainedPartsText(entry.phantomChildren)
+            : '';
+        const combinedNote = [entry.note, phantomNoteText].filter(Boolean).join('\n');
         const values: (string | number)[] = [
           group.assemblyItem.objekt,
           group.assemblyItem.bauteilnummer || '-',
@@ -822,14 +847,14 @@ export async function buildSupplierExcelWorkbook(
           group.assemblyItem.totalAnzahl,
           isRolledUp ? eIdx + 1 : entry.item.objekt,
           entry.item.bauteilnummer || '-',
-          `${entry.item.bezeichnung1}${entry.isCompleteAssembly ? ' [Komplett-BG]' : ''}`,
+          `${entry.item.bezeichnung1}${asmSuffix}`,
           entry.item.bezeichnung2 || '',
           entry.item.beschreibung || '',
         ];
         if (showBuyer) values.push(buyer ? buyer.name : '-');
         values.push(cat ? cat.name : '-');
         if (showLoc) values.push(entry.relativePath);
-        values.push(entry.anzahlPerAssembly, entry.totalAnzahl, entry.note || '');
+        values.push(entry.anzahlPerAssembly, entry.totalAnzahl, combinedNote);
         sumByAsm = roundQty(sumByAsm + entry.totalAnzahl);
 
         const row = wsAsm.getRow(rIdx);
@@ -1061,15 +1086,27 @@ export async function buildSupplierExcelWorkbook(
         ? getCategoryById(ctx.beistellConfig, getItemCategoryId(r.item, ctx.beistellConfig))
         : null;
 
+      const isPhantomRow =
+        isB && r.hasVisibleChildren && isItemPhantomAssembly(r.item, ctx.beistellConfig);
       const status = isB
-        ? r.hasVisibleChildren
-          ? 'BEISTELL-BG'
-          : 'BEISTELLTEIL'
+        ? isPhantomRow
+          ? 'PHANTOM-BG'
+          : r.hasVisibleChildren
+            ? 'BEISTELL-BG'
+            : 'BEISTELLTEIL'
         : isCovered
           ? `in BG ${r.coveredByBeistellAncestor!.objekt}`
           : r.hasBeistellteilDescendant
             ? 'enthält BT'
             : '';
+
+      const baseNote = getBeistellteilNote(r.item, ctx.beistellConfig);
+      const phantomNote = isPhantomRow
+        ? formatPhantomContainedPartsText(
+            getPhantomContainedParts([r.item], ctx.bom, ctx.beistellConfig, ctx.includeDoc)
+          )
+        : '';
+      const combinedNote = [baseNote, phantomNote].filter(Boolean).join('\n');
 
       const indent = r.item.depth > 1 ? '  '.repeat(r.item.depth - 1) : '';
       const values: (string | number)[] = [
@@ -1084,7 +1121,7 @@ export async function buildSupplierExcelWorkbook(
         status,
       ];
       if (showBuyer) values.push(buyer ? buyer.name : '');
-      values.push(cat ? cat.name : '', getBeistellteilNote(r.item, ctx.beistellConfig));
+      values.push(cat ? cat.name : '', combinedNote);
 
       const row = wsBom.getRow(rIdx);
       row.height = estimateRowHeight(values, estWidths);

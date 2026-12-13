@@ -22,12 +22,15 @@ import {
   buildFlattenedTree,
   buildLieferabstimmungGroups,
   evaluateFilterVisibility,
+  formatPhantomContainedPartsText,
   formatQty,
   getBeistellteilNote,
   getBuyerById,
   getCategoryById,
   getExpandedIdsForDepth,
   getItemBuyerId,
+  getPhantomContainedParts,
+  isItemPhantomAssembly,
   roundQty,
 } from './bomParser';
 
@@ -726,9 +729,11 @@ export function generateSupplierPdf(
         buyerColorsPerRow.push(buyer ? hexToRgb(buyer.color) : null);
         catColorsPerRow.push(cat ? hexToRgb(cat.color) : null);
 
-        const bez1Label = agg.isAssembly
-          ? `${agg.bezeichnung1 || '-'} [Komplett-BG]`
-          : agg.bezeichnung1 || '-';
+        const bez1Label = agg.isPhantom
+          ? `${agg.bezeichnung1 || '-'} [Phantombaugruppe]`
+          : agg.isAssembly
+            ? `${agg.bezeichnung1 || '-'} [Komplett-BG]`
+            : agg.bezeichnung1 || '-';
 
         const row = [
           String(idx + 1),
@@ -756,7 +761,12 @@ export function generateSupplierPdf(
           row.push(sanitizePdfText(usageLinesList.join('\n')));
         }
 
-        row.push(sanitizePdfText(agg.note || ''));
+        const phantomNoteText =
+          agg.isPhantom && agg.phantomChildren.length > 0
+            ? formatPhantomContainedPartsText(agg.phantomChildren, true)
+            : '';
+        const combinedNote = [agg.note, phantomNoteText].filter(Boolean).join('\n');
+        row.push(sanitizePdfText(combinedNote));
         return row;
       });
 
@@ -934,21 +944,31 @@ export function generateSupplierPdf(
           buyerColorsPerRow.push(buyer ? hexToRgb(buyer.color) : null);
           catColorsPerRow.push(cat ? hexToRgb(cat.color) : null);
 
+          const asmSuffix = entry.isPhantom
+            ? ' [Phantombaugruppe]'
+            : entry.isCompleteAssembly
+              ? ' [Komplett-BG]'
+              : '';
           const row = [
             isRolledUp ? String(eIdx + 1) : sanitizePdfText(entry.item.objekt),
             sanitizePdfText(entry.item.bauteilnummer || '-'),
             sanitizePdfText(
-              `${entry.item.bezeichnung1}${entry.isCompleteAssembly ? ' [Komplett-BG]' : ''}${entry.item.bezeichnung2 ? ' - ' + entry.item.bezeichnung2 : ''}`
+              `${entry.item.bezeichnung1}${asmSuffix}${entry.item.bezeichnung2 ? ' - ' + entry.item.bezeichnung2 : ''}`
             ),
             sanitizePdfText(entry.item.beschreibung || ''),
           ];
           if (showBuyer) row.push(sanitizePdfText(buyer ? buyer.name : '-'));
           row.push(sanitizePdfText(cat ? cat.name : '-'));
           if (showLoc) row.push(sanitizePdfText(entry.relativePath));
+          const phantomNoteText =
+            entry.isPhantom && entry.phantomChildren.length > 0
+              ? formatPhantomContainedPartsText(entry.phantomChildren, true)
+              : '';
+          const combinedNote = [entry.note, phantomNoteText].filter(Boolean).join('\n');
           row.push(
             formatQty(entry.anzahlPerAssembly),
             formatQty(entry.totalAnzahl),
-            sanitizePdfText(entry.note || '')
+            sanitizePdfText(combinedNote)
           );
           return row;
         });
@@ -1224,8 +1244,14 @@ export function generateSupplierPdf(
           ? getBuyerById(ctx.beistellConfig, getItemBuyerId(row.item, ctx.beistellConfig))
           : null;
 
+      const isPhantomRow =
+        isB && row.hasVisibleChildren && isItemPhantomAssembly(row.item, ctx.beistellConfig);
       const indent = row.item.depth > 1 ? '  '.repeat(row.item.depth - 1) + '|- ' : '';
-      const baseTag = row.hasVisibleChildren ? 'BEISTELL-BG' : 'BEISTELLTEIL';
+      const baseTag = isPhantomRow
+        ? 'PHANTOM-BG'
+        : row.hasVisibleChildren
+          ? 'BEISTELL-BG'
+          : 'BEISTELLTEIL';
       const statusLabel = isB
         ? buyer
           ? `${baseTag}\n(${buyer.name})`
@@ -1235,6 +1261,14 @@ export function generateSupplierPdf(
           : row.hasBeistellteilDescendant
             ? 'enthält BT'
             : '';
+      const baseNote = getBeistellteilNote(row.item, ctx.beistellConfig);
+      const phantomNote = isPhantomRow
+        ? formatPhantomContainedPartsText(
+            getPhantomContainedParts([row.item], ctx.bom, ctx.beistellConfig, ctx.includeDoc),
+            true
+          )
+        : '';
+      const combinedNote = [baseNote, phantomNote].filter(Boolean).join('\n');
       return [
         sanitizePdfText(`${indent}${row.item.objekt}`),
         sanitizePdfText(row.item.bauteilnummer || '-'),
@@ -1244,7 +1278,7 @@ export function generateSupplierPdf(
         sanitizePdfText(row.item.bezeichnung2 || ''),
         sanitizePdfText(row.item.beschreibung || ''),
         sanitizePdfText(statusLabel),
-        sanitizePdfText(getBeistellteilNote(row.item, ctx.beistellConfig)),
+        sanitizePdfText(combinedNote),
       ];
     });
 

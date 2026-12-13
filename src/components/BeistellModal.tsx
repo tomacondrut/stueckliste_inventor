@@ -94,7 +94,9 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
     for (const item of visibleBomItems) {
       if (!item.bauteilnummer) continue;
       if (item.totalAnzahl <= 0) continue;
-      const covered = getBeistellteilAncestor(item, bom, beistellConfig, includeDoc) !== null;
+      const covered = beistellConfig.allowDoubleCounting
+        ? false
+        : getBeistellteilAncestor(item, bom, beistellConfig, includeDoc, true) !== null;
       const hasVisibleChildren = item.childrenIds.some((cid) => {
         const c = bom.byId[cid];
         return c && (includeDoc || !c.isDoc);
@@ -536,12 +538,9 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
             ) : (
               <div className="result-list">
                 {positionRows.slice(0, 250).map((item) => {
-                  const coveringAncestor = getBeistellteilAncestor(
-                    item,
-                    bom,
-                    beistellConfig,
-                    includeDoc
-                  );
+                  const coveringAncestor = beistellConfig.allowDoubleCounting
+                    ? null
+                    : getBeistellteilAncestor(item, bom, beistellConfig, includeDoc, true);
                   const selected = isEffectiveBeistellteil(item, bom, beistellConfig, includeDoc);
                   const note = getBeistellteilNote(item, beistellConfig);
                   return (

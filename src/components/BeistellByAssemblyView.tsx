@@ -1,7 +1,12 @@
 import React, { useMemo } from 'react';
 import { Layers, PackageCheck, PlusCircle, Trash2, RotateCcw, Users, Tags, GitFork } from 'lucide-react';
 import type { AssemblyBeistellEntry, AssemblyBeistellGroup, Buyer, Category, SortMode } from '../types/bom';
-import { UNASSIGNED_BUYER_ID, UNASSIGNED_CATEGORY_ID, formatQty } from '../utils/bomParser';
+import {
+  UNASSIGNED_BUYER_ID,
+  UNASSIGNED_CATEGORY_ID,
+  formatPhantomContainedPartsText,
+  formatQty,
+} from '../utils/bomParser';
 import { useColumnWidths, type ColumnDef } from '../hooks/useColumnWidths';
 import { ResizableTh } from './ResizableTh';
 
@@ -23,6 +28,8 @@ interface BeistellByAssemblyViewProps {
   onAssignCategory: (keyOrPartNumber: string, categoryId: string | null) => void;
   onUpdateNote: (keyOrPartNumber: string, note: string) => void;
   onTogglePhantomPart: (bauteilnummer: string) => void;
+  allowDoubleCounting: boolean;
+  onToggleAllowDoubleCounting: (allow: boolean) => void;
   onRemoveEntry: (entry: AssemblyBeistellEntry) => void;
   onOpenBeistellModal: () => void;
   onOpenBuyerManager: () => void;
@@ -47,6 +54,8 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
   onAssignCategory,
   onUpdateNote,
   onTogglePhantomPart,
+  allowDoubleCounting,
+  onToggleAllowDoubleCounting,
   onRemoveEntry,
   onOpenBeistellModal,
   onOpenBuyerManager,
@@ -127,7 +136,19 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <label
+              className={`checkbox-pill ${allowDoubleCounting ? 'checked' : ''}`}
+              style={{ fontSize: 12, padding: '4px 9px' }}
+              title="Standardmäßig deaktiviert: Unterteile regulärer Komplett-Beistell-Baugruppen werden nicht doppelt gezählt. Phantombaugruppen werden immer aufgelöst."
+            >
+              <input
+                type="checkbox"
+                checked={allowDoubleCounting}
+                onChange={(e) => onToggleAllowDoubleCounting(e.target.checked)}
+              />
+              Doppelzählung zulassen
+            </label>
             <button type="button" className="btn btn-sm" onClick={onOpenBuyerManager}>
               <Users size={13} color="#2563eb" />
               Einkäufer definieren
@@ -419,16 +440,31 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
                           <div>{entry.item.bezeichnung1}</div>
                           {entry.isCompleteAssembly && (
                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center', marginTop: 3 }}>
-                              <span className="komplett-bg-tag" style={{ marginTop: 0 }}>
-                                <Layers size={10} /> Komplette Baugruppe
-                              </span>
+                              {entry.isPhantom ? (
+                                <span
+                                  className="komplett-bg-tag"
+                                  style={{
+                                    marginTop: 0,
+                                    background: '#f3e8ff',
+                                    color: '#6b21a8',
+                                    borderColor: '#d8b4fe',
+                                  }}
+                                  title="Phantombaugruppe: Enthaltenen Bauteile werden einzeln aufgelistet & zusammengezählt."
+                                >
+                                  <GitFork size={10} /> Phantombaugruppe
+                                </span>
+                              ) : (
+                                <span className="komplett-bg-tag" style={{ marginTop: 0 }}>
+                                  <Layers size={10} /> Komplette Baugruppe
+                                </span>
+                              )}
                               {entry.item.bauteilnummer && (
                                 <button
                                   type="button"
                                   className={`phantom-toggle-btn ${entry.isPhantom ? 'active' : ''}`}
                                   style={{ marginTop: 0 }}
                                   onClick={() => onTogglePhantomPart(entry.item.bauteilnummer)}
-                                  title="Phantombaugruppe für Lieferabstimmung: Statt dieser Baugruppe kommen ihre Bauteile/Schweißbaugruppen auf die Lieferantenliste."
+                                  title="Phantombaugruppe umschalten: Als Phantom markierte Baugruppen werden auf der Liste als Phantom gekennzeichnet, ihre Bauteile werden einzeln mitgezählt und auf dem Ausdruck vermerkt."
                                 >
                                   <GitFork size={10} />
                                   {entry.isPhantom ? 'Phantom ✓' : 'Als Phantom'}
@@ -477,7 +513,21 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
                           </select>
                         </td>
                         <td style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                          {entry.relativePath}
+                          <div>{entry.relativePath}</div>
+                          {entry.isPhantom && entry.phantomChildren.length > 0 && (
+                            <div
+                              className="subsumed-hint-pill"
+                              style={{
+                                marginTop: 4,
+                                background: '#faf5ff',
+                                borderColor: '#d8b4fe',
+                                color: '#581c87',
+                              }}
+                            >
+                              <GitFork size={11} style={{ flexShrink: 0, color: '#7c3aed' }} />
+                              <span>{formatPhantomContainedPartsText(entry.phantomChildren)}</span>
+                            </div>
+                          )}
                         </td>
                         <td className="qty-cell qty-sub">{formatQty(entry.anzahlPerAssembly)}</td>
                         <td

@@ -12,6 +12,7 @@ import type {
   LieferabstimmungItem,
   LieferabstimmungSupplierGroup,
   ParsedBom,
+  PhantomContainedPart,
   SavedFilter,
   SortMode,
 } from '../types/bom';
@@ -96,6 +97,7 @@ export function createEmptyBeistellConfig(): BeistellteilConfig {
     categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
     categoryAssignments: {},
     phantomPartNumbers: [],
+    allowDoubleCounting: false,
   };
 }
 
@@ -125,6 +127,7 @@ export function normalizeBeistellConfig(
         ? raw.categoryAssignments
         : {},
     phantomPartNumbers: Array.isArray(raw.phantomPartNumbers) ? raw.phantomPartNumbers : [],
+    allowDoubleCounting: Boolean(raw.allowDoubleCounting),
   };
 }
 
@@ -587,7 +590,8 @@ export function getNearestPhantomBeistellAncestor(
 
 /**
  * Determines if an item is an EFFECTIVE (counted) Beistellteil:
- * marked as Beistellteil AND NOT already contained inside a supplied parent Beistellteil assembly.
+ * marked as Beistellteil AND NOT already contained inside a supplied non-phantom parent Beistellteil assembly
+ * (unless `config.allowDoubleCounting` is explicitly enabled).
  */
 export function isEffectiveBeistellteil(
   item: BomItem,
@@ -598,7 +602,91 @@ export function isEffectiveBeistellteil(
   if (!includeDoc && item.isDoc) return false;
   if (item.totalAnzahl <= 0) return false;
   if (!isItemBeistellteil(item, config)) return false;
-  return getBeistellteilAncestor(item, bom, config, includeDoc) === null;
+  if (config.allowDoubleCounting) return true;
+  return getBeistellteilAncestor(item, bom, config, includeDoc, true) === null;
+}
+
+/**
+ * Collects the direct contained parts & sub-assemblies of one or more Phantom assembly occurrences
+ * (recursing only through nested Phantom sub-assemblies, stopping at regular sub-assemblies/weldments and leaf parts).
+ */
+export function getPhantomContainedParts(
+  assemblyItems: BomItem[],
+  bom: ParsedBom,
+  config: BeistellteilConfig,
+  includeDoc: boolean
+): PhantomContainedPart[] {
+  const totalAsmQty = roundQty(assemblyItems.reduce((s, a) => s + a.totalAnzahl, 0));
+  const map = new Map<
+    string,
+    { part: PhantomContainedPart; firstSegments: number[] }
+  >();
+
+  const collectChildren = (parent: BomItem) => {
+    for (const cid of parent.childrenIds) {
+      const child = bom.byId[cid];
+      if (!child) continue;
+      if (!includeDoc && child.isDoc) continue;
+      if (child.totalAnzahl <= 0) continue;
+
+      const childHasVisChildren = child.childrenIds.some((gcId) => {
+        const gc = bom.byId[gcId];
+        return gc && (includeDoc || !gc.isDoc) && gc.totalAnzahl > 0;
+      });
+      if (childHasVisChildren && isItemPhantomAssembly(child, config)) {
+        collectChildren(child);
+        continue;
+      }
+
+      const key = getPartGroupKey(child);
+      const existing = map.get(key);
+      if (existing) {
+        existing.part.totalAnzahl = roundQty(existing.part.totalAnzahl + child.totalAnzahl);
+        if (childHasVisChildren) existing.part.isAssembly = true;
+      } else {
+        map.set(key, {
+          part: {
+            bauteilnummer: child.bauteilnummer,
+            bezeichnung1: child.bezeichnung1,
+            bezeichnung2: child.bezeichnung2,
+            anzahlPerAssembly: child.anzahl,
+            totalAnzahl: child.totalAnzahl,
+            isAssembly: childHasVisChildren,
+          },
+          firstSegments: child.pathSegments,
+        });
+      }
+    }
+  };
+
+  for (const asm of assemblyItems) {
+    collectChildren(asm);
+  }
+
+  const list = Array.from(map.values()).sort((a, b) =>
+    comparePathSegments(a.firstSegments, b.firstSegments)
+  );
+  return list.map(({ part }) => ({
+    ...part,
+    anzahlPerAssembly:
+      totalAsmQty > 0 ? roundQty(part.totalAnzahl / totalAsmQty) : part.anzahlPerAssembly,
+  }));
+}
+
+export function formatPhantomContainedPartsText(
+  parts: PhantomContainedPart[],
+  asciiOnly = false
+): string {
+  if (!parts || parts.length === 0) return '';
+  const mul = asciiOnly ? 'x' : '×';
+  const itemsStr = parts
+    .map((p) => {
+      const idLabel = p.bauteilnummer ? `${p.bauteilnummer} ` : '';
+      const nameLabel = p.bezeichnung1 || p.bezeichnung2 || '-';
+      return `${formatQty(p.totalAnzahl)}${mul} ${idLabel}${nameLabel}`.trim();
+    })
+    .join(', ');
+  return `Enthaltene Bauteile (Phantom): ${itemsStr}`;
 }
 
 export function getBeistellteilNote(item: BomItem, config: BeistellteilConfig): string {
@@ -897,7 +985,11 @@ export function buildFlattenedTree(
       });
 
       if (isExpanded) {
-        walk(visChildren, coveringAncestor ?? (effectiveBeistell ? item : null));
+        const sealsChildren =
+          !beistellConfig.allowDoubleCounting &&
+          effectiveBeistell &&
+          !(hasVisChildren && isItemPhantomAssembly(item, beistellConfig));
+        walk(visChildren, coveringAncestor ?? (sealsChildren ? item : null));
       }
     }
   };
@@ -1025,7 +1117,9 @@ export function buildAggregatedBeistellteile(
     if (!includeDoc && item.isDoc) continue;
     if (item.totalAnzahl <= 0) continue;
 
-    const coveringAncestor = getBeistellteilAncestor(item, bom, beistellConfig, includeDoc, false);
+    const coveringAncestor = beistellConfig.allowDoubleCounting
+      ? null
+      : getBeistellteilAncestor(item, bom, beistellConfig, includeDoc, true);
     const key = getPartGroupKey(item);
 
     if (coveringAncestor !== null) {
@@ -1094,6 +1188,7 @@ export function buildAggregatedBeistellteile(
         isDoc: item.isDoc,
         isAssembly: hasVisibleChildren,
         isPhantom,
+        phantomChildren: [],
         totalAnzahl: item.totalAnzahl,
         occurrencesCount: 1,
         note: getBeistellteilNote(item, beistellConfig),
@@ -1118,11 +1213,19 @@ export function buildAggregatedBeistellteile(
   }
 
   const list = Array.from(map.values()).filter((a) => a.totalAnzahl > 0);
-  // Sort usages inside each aggregated part by Objekt path first
+  // Sort usages inside each aggregated part by Objekt path first and populate contained parts for Phantom assemblies
   for (const agg of list) {
     agg.usages.sort((u1, u2) =>
       comparePathSegments(u1.item.pathSegments, u2.item.pathSegments)
     );
+    if (agg.isPhantom) {
+      agg.phantomChildren = getPhantomContainedParts(
+        agg.usages.map((u) => u.item),
+        bom,
+        beistellConfig,
+        includeDoc
+      );
+    }
   }
 
   list.sort((a, b) =>
@@ -1252,6 +1355,7 @@ export function buildBeistellteileByAssembly(
         sourceItems: [item],
         isCompleteAssembly: hasVisibleChildren,
         isPhantom,
+        phantomChildren: [],
         directParentLabel: directParent ? formatShortItemLabel(directParent) : 'Hauptebene',
         relativePath: relativePathSingle,
         anzahlPerAssembly: qtyPerOneGroupAsm,
@@ -1280,6 +1384,7 @@ export function buildBeistellteileByAssembly(
           sourceItems: [item],
           isCompleteAssembly: hasVisibleChildren,
           isPhantom,
+          phantomChildren: [],
           directParentLabel: directParent ? formatShortItemLabel(directParent) : 'Hauptebene',
           relativePath: relativePathSingle,
           anzahlPerAssembly: qtyPerOneGroupAsm,
@@ -1311,6 +1416,14 @@ export function buildBeistellteileByAssembly(
           })
           .join(', ');
         e.relativePath = `${e.sourceItems.length} Einbauorte: ${perPosStr}`;
+      }
+      if (e.isPhantom) {
+        e.phantomChildren = getPhantomContainedParts(
+          e.sourceItems,
+          bom,
+          beistellConfig,
+          includeDoc
+        );
       }
     }
 

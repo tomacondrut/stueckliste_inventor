@@ -109,8 +109,10 @@ export interface BeistellteilConfig {
   categories: Category[];
   /** Mapping from Bauteilnummer or item ID -> Category.id */
   categoryAssignments: Record<string, string>;
-  /** Part numbers marked as Phantom assemblies for Lieferabstimmung (their children/weldments appear on the list instead of the assembly itself) */
+  /** Part numbers marked as Phantom assemblies (marked as Phantom on lists & printouts with contained parts noted; their children are counted individually) */
   phantomPartNumbers: string[];
+  /** Optional toggle: allow double-counting of parts inside regular (non-phantom) Beistell-BGs (default false = disabled) */
+  allowDoubleCounting?: boolean;
 }
 
 export type ActiveViewTab =
@@ -155,6 +157,15 @@ export interface AggregatedFastener {
   }[];
 }
 
+export interface PhantomContainedPart {
+  bauteilnummer: string;
+  bezeichnung1: string;
+  bezeichnung2: string;
+  anzahlPerAssembly: number;
+  totalAnzahl: number;
+  isAssembly: boolean;
+}
+
 export interface AggregatedBeistellteil {
   key: string;
   bauteilnummer: string;
@@ -164,6 +175,8 @@ export interface AggregatedBeistellteil {
   isDoc: boolean;
   isAssembly: boolean;
   isPhantom: boolean;
+  /** Contained direct child parts/sub-assemblies when `isPhantom` is true (printed on PDF & Excel) */
+  phantomChildren: PhantomContainedPart[];
   totalAnzahl: number;
   occurrencesCount: number;
   note: string;
@@ -195,6 +208,8 @@ export interface AssemblyBeistellEntry {
   sourceItems: BomItem[];
   isCompleteAssembly: boolean;
   isPhantom: boolean;
+  /** Contained direct child parts/sub-assemblies when `isPhantom` is true (printed on PDF & Excel) */
+  phantomChildren: PhantomContainedPart[];
   directParentLabel: string;
   relativePath: string;
   /** Quantity per 1 unit of the grouping assembly */
