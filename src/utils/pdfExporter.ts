@@ -228,6 +228,8 @@ export function generateSupplierPdf(
   const amberBg: [number, number, number] = [254, 243, 199];
   const amberText: [number, number, number] = [146, 64, 14];
   const amberBorder: [number, number, number] = [217, 119, 6];
+  const phantomText: [number, number, number] = [107, 114, 128]; // #6B7280 Neutral Gray
+  const phantomBg: [number, number, number] = [243, 244, 246]; // #F3F4F6 Subtle Gray Fill
   const slateMuted: [number, number, number] = [102, 107, 107];
   const borderLight: [number, number, number] = [226, 230, 230];
   const bgSubtle: [number, number, number] = [250, 250, 250];
@@ -722,8 +724,10 @@ export function generateSupplierPdf(
 
       const buyerColorsPerRow: ([number, number, number] | null)[] = [];
       const catColorsPerRow: ([number, number, number] | null)[] = [];
+      const phantomAggRowIndices = new Set<number>();
 
       const body = aggregated.map((agg, idx) => {
+        if (agg.isPhantom) phantomAggRowIndices.add(idx);
         const buyer = getBuyerById(ctx.beistellConfig, agg.buyerId);
         const cat = getCategoryById(ctx.beistellConfig, agg.categoryId);
         buyerColorsPerRow.push(buyer ? hexToRgb(buyer.color) : null);
@@ -848,12 +852,18 @@ export function generateSupplierPdf(
         },
         columnStyles,
         didParseCell: (data) => {
-          if (data.section === 'body' && buyerColIdx >= 0 && data.column.index === buyerColIdx) {
-            const rgb = buyerColorsPerRow[data.row.index];
-            data.cell.styles.textColor = rgb ?? slateMuted;
-          } else if (data.section === 'body' && data.column.index === catColIdx) {
-            const rgb = catColorsPerRow[data.row.index];
-            data.cell.styles.textColor = rgb ?? slateMuted;
+          if (data.section === 'body') {
+            if (phantomAggRowIndices.has(data.row.index)) {
+              data.cell.styles.textColor = phantomText;
+              data.cell.styles.fillColor = phantomBg;
+              data.cell.styles.fontStyle = 'italic';
+            } else if (buyerColIdx >= 0 && data.column.index === buyerColIdx) {
+              const rgb = buyerColorsPerRow[data.row.index];
+              data.cell.styles.textColor = rgb ?? slateMuted;
+            } else if (data.column.index === catColIdx) {
+              const rgb = catColorsPerRow[data.row.index];
+              data.cell.styles.textColor = rgb ?? slateMuted;
+            }
           }
         },
       });
@@ -937,8 +947,10 @@ export function generateSupplierPdf(
 
         const buyerColorsPerRow: ([number, number, number] | null)[] = [];
         const catColorsPerRow: ([number, number, number] | null)[] = [];
+        const phantomAsmRowIndices = new Set<number>();
 
         const body = group.entries.map((entry, eIdx) => {
+          if (entry.isPhantom) phantomAsmRowIndices.add(eIdx);
           const buyer = getBuyerById(ctx.beistellConfig, entry.buyerId);
           const cat = getCategoryById(ctx.beistellConfig, entry.categoryId);
           buyerColorsPerRow.push(buyer ? hexToRgb(buyer.color) : null);
@@ -1053,12 +1065,18 @@ export function generateSupplierPdf(
           },
           columnStyles,
           didParseCell: (data) => {
-            if (data.section === 'body' && buyerColIdx >= 0 && data.column.index === buyerColIdx) {
-              const rgb = buyerColorsPerRow[data.row.index];
-              data.cell.styles.textColor = rgb ?? slateMuted;
-            } else if (data.section === 'body' && data.column.index === catColIdx) {
-              const rgb = catColorsPerRow[data.row.index];
-              data.cell.styles.textColor = rgb ?? slateMuted;
+            if (data.section === 'body') {
+              if (phantomAsmRowIndices.has(data.row.index)) {
+                data.cell.styles.textColor = phantomText;
+                data.cell.styles.fillColor = phantomBg;
+                data.cell.styles.fontStyle = 'italic';
+              } else if (buyerColIdx >= 0 && data.column.index === buyerColIdx) {
+                const rgb = buyerColorsPerRow[data.row.index];
+                data.cell.styles.textColor = rgb ?? slateMuted;
+              } else if (data.column.index === catColIdx) {
+                const rgb = catColorsPerRow[data.row.index];
+                data.cell.styles.textColor = rgb ?? slateMuted;
+              }
             }
           },
         });
@@ -1230,12 +1248,16 @@ export function generateSupplierPdf(
     );
 
     const beistellRowIndices = new Set<number>();
+    const phantomBomRowIndices = new Set<number>();
     const coveredByBgRowIndices = new Set<number>();
     const hasChildBeistellIndices = new Set<number>();
 
     const body = flatRows.map((row, idx) => {
       const isB = row.isBeistellteil;
-      if (isB) beistellRowIndices.add(idx);
+      const isPhantomRow =
+        isB && row.hasVisibleChildren && isItemPhantomAssembly(row.item, ctx.beistellConfig);
+      if (isPhantomRow) phantomBomRowIndices.add(idx);
+      else if (isB) beistellRowIndices.add(idx);
       else if (row.coveredByBeistellAncestor) coveredByBgRowIndices.add(idx);
       else if (row.hasBeistellteilDescendant) hasChildBeistellIndices.add(idx);
 
@@ -1244,8 +1266,6 @@ export function generateSupplierPdf(
           ? getBuyerById(ctx.beistellConfig, getItemBuyerId(row.item, ctx.beistellConfig))
           : null;
 
-      const isPhantomRow =
-        isB && row.hasVisibleChildren && isItemPhantomAssembly(row.item, ctx.beistellConfig);
       const indent = row.item.depth > 1 ? '  '.repeat(row.item.depth - 1) + '|- ' : '';
       const baseTag = isPhantomRow
         ? 'PHANTOM-BG'
@@ -1333,7 +1353,11 @@ export function generateSupplierPdf(
       },
       didParseCell: (data) => {
         if (data.section === 'body') {
-          if (beistellRowIndices.has(data.row.index)) {
+          if (phantomBomRowIndices.has(data.row.index)) {
+            data.cell.styles.fillColor = phantomBg;
+            data.cell.styles.textColor = phantomText;
+            data.cell.styles.fontStyle = 'italic';
+          } else if (beistellRowIndices.has(data.row.index)) {
             data.cell.styles.fillColor = amberBg;
             data.cell.styles.textColor = [120, 53, 15];
             if (data.column.index === 0 || data.column.index === 1 || data.column.index === 7) {

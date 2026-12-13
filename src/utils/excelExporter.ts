@@ -49,6 +49,8 @@ const COLOR = {
   amberText: 'FF92400E',
   amberDark: 'FF78350F',
   amberTab: 'FFD97706',
+  phantomText: 'FF6B7280',
+  phantomBg: 'FFF3F4F6',
   sumBg: 'FFE6F5F4',
 };
 
@@ -726,7 +728,7 @@ export async function buildSupplierExcelWorkbook(
       const row = wsAgg.getRow(rIdx);
       row.height = estimateRowHeight(values, estWidths);
       const rowBg = agg.isPhantom
-        ? 'FFFAF5FF'
+        ? COLOR.phantomBg
         : agg.isAssembly
           ? COLOR.amberSoft
           : rIdx % 2 === 1
@@ -747,18 +749,20 @@ export async function buildSupplierExcelWorkbook(
         cell.font = {
           name: 'Calibri',
           size: 10,
-          bold: Boolean(colSpec.bold) || (agg.isAssembly && cIdx === 2) || (agg.isPhantom && cIdx === 3),
+          bold: agg.isPhantom
+            ? false
+            : Boolean(colSpec.bold) || (agg.isAssembly && cIdx === 2),
+          italic: agg.isPhantom,
           color: {
-            argb:
-              agg.isPhantom && cIdx === 3
-                ? 'FF6B21A8'
-                : cIdx === buyerColIdx
-                  ? buyerArgb
-                  : cIdx === catColIdx
-                    ? catArgb
-                    : cIdx === qtyColIdx
-                      ? COLOR.amberDark
-                      : COLOR.anthrazit,
+            argb: agg.isPhantom
+              ? COLOR.phantomText
+              : cIdx === buyerColIdx
+                ? buyerArgb
+                : cIdx === catColIdx
+                  ? catArgb
+                  : cIdx === qtyColIdx
+                    ? COLOR.amberDark
+                    : COLOR.anthrazit,
           },
         };
         if (colSpec.isNumeric && typeof v === 'number') {
@@ -860,11 +864,13 @@ export async function buildSupplierExcelWorkbook(
         const row = wsAsm.getRow(rIdx);
         row.height = estimateRowHeight(values, estWidths);
 
+        const entryRowBg = entry.isPhantom ? COLOR.phantomBg : groupBg;
+
         values.forEach((v, cIdx) => {
           const cell = row.getCell(cIdx + 1);
           const colSpec = cols[cIdx];
           cell.value = v;
-          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: groupBg } };
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: entryRowBg } };
           cell.border = {
             ...THIN_BORDER,
             // Slightly stronger divider line when a new assembly group starts
@@ -880,10 +886,12 @@ export async function buildSupplierExcelWorkbook(
           cell.font = {
             name: 'Calibri',
             size: 10,
-            bold: Boolean(colSpec.bold),
+            bold: entry.isPhantom ? false : Boolean(colSpec.bold),
+            italic: entry.isPhantom,
             color: {
-              argb:
-                cIdx === 0
+              argb: entry.isPhantom
+                ? COLOR.phantomText
+                : cIdx === 0
                   ? COLOR.petrolDark
                   : cIdx === buyerColIdx
                     ? buyerArgb
@@ -1132,13 +1140,15 @@ export async function buildSupplierExcelWorkbook(
         if (ol > maxOutlineLevel) maxOutlineLevel = ol;
       }
 
-      const rowBg = isB
-        ? COLOR.amberFill
-        : isCovered
-          ? COLOR.amberSoft
-          : r.item.depth === 1
-            ? COLOR.level1Bg
-            : COLOR.white;
+      const rowBg = isPhantomRow
+        ? COLOR.phantomBg
+        : isB
+          ? COLOR.amberFill
+          : isCovered
+            ? COLOR.amberSoft
+            : r.item.depth === 1
+              ? COLOR.level1Bg
+              : COLOR.white;
 
       const buyerArgb = hexToArgb(buyer?.color, COLOR.muted);
       const catArgb = hexToArgb(cat?.color, COLOR.muted);
@@ -1158,22 +1168,24 @@ export async function buildSupplierExcelWorkbook(
         cell.font = {
           name: 'Calibri',
           size: 10,
-          bold: baseBold && !isCovered,
-          italic: isCovered && cIdx === 8,
+          bold: isPhantomRow ? false : baseBold && !isCovered,
+          italic: isPhantomRow || (isCovered && cIdx === 8),
           color: {
-            argb: isB
-              ? cIdx === buyerColIdx
-                ? buyerArgb
-                : cIdx === catColIdx
-                  ? catArgb
-                  : COLOR.amberDark
-              : isCovered
-                ? cIdx === 8
-                  ? COLOR.amberText
-                  : COLOR.muted
-                : cIdx === 8 && r.hasBeistellteilDescendant
-                  ? COLOR.amberTab
-                  : COLOR.anthrazit,
+            argb: isPhantomRow
+              ? COLOR.phantomText
+              : isB
+                ? cIdx === buyerColIdx
+                  ? buyerArgb
+                  : cIdx === catColIdx
+                    ? catArgb
+                    : COLOR.amberDark
+                : isCovered
+                  ? cIdx === 8
+                    ? COLOR.amberText
+                    : COLOR.muted
+                  : cIdx === 8 && r.hasBeistellteilDescendant
+                    ? COLOR.amberTab
+                    : COLOR.anthrazit,
           },
         };
         if (colSpec.isNumeric && typeof v === 'number') {
