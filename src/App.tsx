@@ -667,6 +667,97 @@ export function App() {
     return buildAggregatedFasteners(bom, fastenerConfig, beistellConfig, includeDoc, sortMode);
   }, [bom, fastenerConfig, beistellConfig, includeDoc, sortMode]);
 
+  // Apply Schnellsuche across Beistellteile & Befestigungsmaterial tabs as well
+  const quickSearchTokens = useMemo(() => {
+    const q = deferredQuickSearch.trim().toLowerCase();
+    return q ? q.split(/\s+/).filter(Boolean) : [];
+  }, [deferredQuickSearch]);
+
+  const filteredAggregatedBeistellteile = useMemo(() => {
+    if (quickSearchTokens.length === 0) return aggregatedBeistellteile;
+    return aggregatedBeistellteile.filter((agg) => {
+      const buyerName = beistellConfig.buyers.find((b) => b.id === agg.buyerId)?.name ?? '';
+      const catName = beistellConfig.categories.find((c) => c.id === agg.categoryId)?.name ?? '';
+      const hay = [
+        agg.bauteilnummer,
+        agg.bezeichnung1,
+        agg.bezeichnung2,
+        agg.beschreibung,
+        agg.note,
+        buyerName,
+        catName,
+        ...agg.usages.map((u) => `${u.item.objekt} ${u.fullPath}`),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return quickSearchTokens.every((t) => hay.includes(t));
+    });
+  }, [aggregatedBeistellteile, quickSearchTokens, beistellConfig.buyers, beistellConfig.categories]);
+
+  const filteredByAssemblyBeistellteile = useMemo(() => {
+    if (quickSearchTokens.length === 0) return byAssemblyBeistellteile;
+    const out: typeof byAssemblyBeistellteile = [];
+    for (const group of byAssemblyBeistellteile) {
+      const asmHay = [
+        group.assemblyItem.objekt,
+        group.assemblyItem.bauteilnummer,
+        group.assemblyItem.bezeichnung1,
+        group.assemblyItem.bezeichnung2,
+        group.assemblyPathLabel,
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (quickSearchTokens.every((t) => asmHay.includes(t))) {
+        out.push(group);
+        continue;
+      }
+      const matchingEntries = group.entries.filter((entry) => {
+        const buyerName = beistellConfig.buyers.find((b) => b.id === entry.buyerId)?.name ?? '';
+        const catName = beistellConfig.categories.find((c) => c.id === entry.categoryId)?.name ?? '';
+        const entryHay = [
+          asmHay,
+          entry.item.objekt,
+          entry.item.bauteilnummer,
+          entry.item.bezeichnung1,
+          entry.item.bezeichnung2,
+          entry.item.beschreibung,
+          entry.relativePath,
+          entry.note,
+          buyerName,
+          catName,
+        ]
+          .join(' ')
+          .toLowerCase();
+        return quickSearchTokens.every((t) => entryHay.includes(t));
+      });
+      if (matchingEntries.length > 0) {
+        out.push({
+          ...group,
+          entries: matchingEntries,
+          totalPieces: matchingEntries.reduce((s, e) => s + e.totalAnzahl, 0),
+        });
+      }
+    }
+    return out;
+  }, [byAssemblyBeistellteile, quickSearchTokens, beistellConfig.buyers, beistellConfig.categories]);
+
+  const filteredAggregatedFasteners = useMemo(() => {
+    if (quickSearchTokens.length === 0) return aggregatedFasteners;
+    return aggregatedFasteners.filter((f) => {
+      const hay = [
+        f.bauteilnummer,
+        f.bezeichnung1,
+        f.bezeichnung2,
+        f.beschreibung,
+        f.note,
+        ...f.usages.map((u) => `${u.item.objekt} ${u.parentLabel}`),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return quickSearchTokens.every((t) => hay.includes(t));
+    });
+  }, [aggregatedFasteners, quickSearchTokens]);
+
   const totalBeistellPieces = useMemo(
     () => allAggregatedBeistellteile.reduce((acc, a) => acc + a.totalAnzahl, 0),
     [allAggregatedBeistellteile]
@@ -998,6 +1089,23 @@ export function App() {
     }));
   }, []);
 
+  const handleUpdateNoteFromBomTable = useCallback(
+    (item: BomItem, note: string) => {
+      const key = beistellAssignScope === 'part' && item.bauteilnummer ? item.bauteilnummer : item.id;
+      setBeistellConfig((prev) => {
+        const next = { ...prev.notes };
+        if (note) next[key] = note;
+        else delete next[key];
+        // When editing part-wide, clear any stale position override so the part-wide note shows consistently
+        if (key === item.bauteilnummer && next[item.id] !== undefined) {
+          delete next[item.id];
+        }
+        return { ...prev, notes: next };
+      });
+    },
+    [beistellAssignScope]
+  );
+
   // --- Filter mutation helpers ---
   const handleSaveFilter = useCallback((filter: SavedFilter) => {
     setSavedFilters((prev) => {
@@ -1323,8 +1431,8 @@ export function App() {
                   <option value="qty_asc">Gesamtmenge (aufsteigend)</option>
                   <option value="qty_bg_desc">Menge / BG (absteigend)</option>
                   <option value="qty_bg_asc">Menge / BG (aufsteigend)</option>
-                  <option value="partnumber_asc">Bauteilnummer (aufsteigend)</option>
-                  <option value="partnumber_desc">Bauteilnummer (absteigend)</option>
+                  <option value="partnumber_asc">Artikelnummer (aufsteigend)</option>
+                  <option value="partnumber_desc">Artikelnummer (absteigend)</option>
                 </select>
               </div>
 
@@ -1394,83 +1502,91 @@ export function App() {
               </button>
             </div>
 
-            {activeTab === 'bom' && (
-              <div className="toolbar-row">
-                <div className="search-box">
-                  <Search size={15} />
-                  <input
-                    type="text"
-                    className="text-input"
-                    placeholder="Schnellsuche (Objekt, Bauteilnr., Bezeichnung)..."
-                    value={quickSearch}
-                    onChange={(e) => setQuickSearch(e.target.value)}
-                  />
-                  {quickSearch && (
-                    <button
-                      type="button"
-                      className="search-clear-btn"
-                      onClick={() => setQuickSearch('')}
-                      aria-label="Suche leeren"
-                    >
-                      <X size={14} />
-                    </button>
-                  )}
-                </div>
-
-                <label
-                  className={`checkbox-pill ${onlyBeistellteile ? 'checked-amber' : ''}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={onlyBeistellteile}
-                    onChange={(e) => setOnlyBeistellteile(e.target.checked)}
-                  />
-                  <span>Nur Beistellteile & Baugruppenpfad</span>
-                </label>
-
-                <div className="control-group">
-                  <label htmlFor="bom-buyer-filter" style={{ fontWeight: 500, color: 'var(--ink-muted)' }}>
-                    Lieferant:
-                  </label>
-                  <select
-                    id="bom-buyer-filter"
-                    className="select-input"
-                    style={{ fontSize: 12, padding: '5px 8px' }}
-                    value={bomBuyerFilter || ''}
-                    onChange={(e) => setBomBuyerFilter(e.target.value || null)}
-                    title="Stückliste nach zugewiesenem Lieferanten / Einkäufer filtern"
+            <div className="toolbar-row">
+              <div className="search-box">
+                <Search size={15} />
+                <input
+                  type="text"
+                  className="text-input"
+                  placeholder="Schnellsuche (Objekt, Art.nr., Bezeichnung, Hinweis)..."
+                  value={quickSearch}
+                  onChange={(e) => setQuickSearch(e.target.value)}
+                />
+                {quickSearch && (
+                  <button
+                    type="button"
+                    className="search-clear-btn"
+                    onClick={() => setQuickSearch('')}
+                    aria-label="Suche leeren"
                   >
-                    <option value="">Alle (kein Filter)</option>
-                    {beistellConfig.buyers.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
-                    <option value={UNASSIGNED_BUYER_ID}>Nicht zugewiesen</option>
-                  </select>
-                </div>
-
-                <div style={{ flex: 1 }} />
-
-                <div className="control-group">
-                  <label htmlFor="assign-scope" style={{ fontWeight: 500, color: 'var(--ink-muted)' }}>
-                    Beistell-Klick:
-                  </label>
-                  <select
-                    id="assign-scope"
-                    className="select-input"
-                    style={{ fontSize: 12, padding: '5px 8px' }}
-                    value={beistellAssignScope}
-                    onChange={(e) =>
-                      setBeistellAssignScope(e.target.value as 'part' | 'position')
-                    }
-                  >
-                    <option value="part">Artikelweit (alle Vorkommen)</option>
-                    <option value="position">Nur einzelne Position</option>
-                  </select>
-                </div>
+                    <X size={14} />
+                  </button>
+                )}
               </div>
-            )}
+
+              {activeTab === 'bom' && (
+                <>
+                  <label
+                    className={`checkbox-pill ${onlyBeistellteile ? 'checked-amber' : ''}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={onlyBeistellteile}
+                      onChange={(e) => setOnlyBeistellteile(e.target.checked)}
+                    />
+                    <span>Nur Beistellteile & Baugruppenpfad</span>
+                  </label>
+
+                  <div className="control-group">
+                    <label
+                      htmlFor="bom-buyer-filter"
+                      style={{ fontWeight: 500, color: 'var(--ink-muted)' }}
+                    >
+                      Lieferant:
+                    </label>
+                    <select
+                      id="bom-buyer-filter"
+                      className="select-input"
+                      style={{ fontSize: 12, padding: '5px 8px' }}
+                      value={bomBuyerFilter || ''}
+                      onChange={(e) => setBomBuyerFilter(e.target.value || null)}
+                      title="Stückliste nach zugewiesenem Lieferanten / Einkäufer filtern"
+                    >
+                      <option value="">Alle (kein Filter)</option>
+                      {beistellConfig.buyers.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                      <option value={UNASSIGNED_BUYER_ID}>Nicht zugewiesen</option>
+                    </select>
+                  </div>
+
+                  <div style={{ flex: 1 }} />
+
+                  <div className="control-group">
+                    <label
+                      htmlFor="assign-scope"
+                      style={{ fontWeight: 500, color: 'var(--ink-muted)' }}
+                    >
+                      Beistell-Klick:
+                    </label>
+                    <select
+                      id="assign-scope"
+                      className="select-input"
+                      style={{ fontSize: 12, padding: '5px 8px' }}
+                      value={beistellAssignScope}
+                      onChange={(e) =>
+                        setBeistellAssignScope(e.target.value as 'part' | 'position')
+                      }
+                    >
+                      <option value="part">Artikelweit (alle Vorkommen)</option>
+                      <option value="position">Nur einzelne Position</option>
+                    </select>
+                  </div>
+                </>
+              )}
+            </div>
 
             {activeFilters.length > 0 && (
               <div className="active-filters-strip">
@@ -1512,13 +1628,14 @@ export function App() {
               onTogglePhantomPart={handleTogglePhantomPart}
               onAssignBuyer={handleAssignBuyerFromTable}
               onAssignCategory={handleAssignCategoryFromTable}
+              onUpdateItemNote={handleUpdateNoteFromBomTable}
               extraHeaders={bom.extraHeaders}
             />
           )}
 
           {activeTab === 'beistell_aggregated' && (
             <BeistellAggregatedView
-              items={aggregatedBeistellteile}
+              items={filteredAggregatedBeistellteile}
               allItemsForCounts={allAggregatedBeistellteile}
               buyers={beistellConfig.buyers}
               categories={beistellConfig.categories}
@@ -1531,7 +1648,7 @@ export function App() {
               onAssignBuyer={handleAssignBuyerKey}
               onAssignCategory={handleAssignCategoryKey}
               onTogglePhantomPart={handleTogglePhantomPart}
-              affectedAssembliesCount={byAssemblyBeistellteile.length}
+              affectedAssembliesCount={filteredByAssemblyBeistellteile.length}
               onUpdateNote={handleUpdateNote}
               onRemoveAggregated={handleRemoveAggregated}
               onOpenBeistellModal={() => setShowBeistellModal(true)}
@@ -1542,7 +1659,7 @@ export function App() {
 
           {activeTab === 'beistell_by_assembly' && (
             <BeistellByAssemblyView
-              groups={byAssemblyBeistellteile}
+              groups={filteredByAssemblyBeistellteile}
               hasAnyBeistellteile={allAggregatedBeistellteile.length > 0}
               buyers={beistellConfig.buyers}
               categories={beistellConfig.categories}
@@ -1557,6 +1674,7 @@ export function App() {
               onChangeSummaryLevel={setByAssemblySummaryLevel}
               onAssignBuyer={handleAssignBuyerKey}
               onAssignCategory={handleAssignCategoryKey}
+              onUpdateNote={handleUpdateNote}
               onTogglePhantomPart={handleTogglePhantomPart}
               onRemoveEntry={handleRemoveAssemblyEntry}
               onOpenBeistellModal={() => setShowBeistellModal(true)}
@@ -1567,7 +1685,7 @@ export function App() {
 
           {activeTab === 'fasteners' && (
             <FastenersView
-              items={aggregatedFasteners}
+              items={filteredAggregatedFasteners}
               fastenerConfig={fastenerConfig}
               buyers={beistellConfig.buyers}
               categories={beistellConfig.categories}
@@ -1584,6 +1702,7 @@ export function App() {
               }
               onOpenFilterModal={() => setShowFastenerModal(true)}
               onExportFastenersPdf={() => setPdfModalPreset('fasteners')}
+              onUpdateNote={handleUpdateNote}
               onAssignAllToBeistellteile={handleAssignAllFastenersToBeistellteile}
             />
           )}

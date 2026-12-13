@@ -21,6 +21,7 @@ interface BeistellByAssemblyViewProps {
   onChangeSummaryLevel: (level: number) => void;
   onAssignBuyer: (keyOrPartNumber: string, buyerId: string | null) => void;
   onAssignCategory: (keyOrPartNumber: string, categoryId: string | null) => void;
+  onUpdateNote: (keyOrPartNumber: string, note: string) => void;
   onTogglePhantomPart: (bauteilnummer: string) => void;
   onRemoveEntry: (entry: AssemblyBeistellEntry) => void;
   onOpenBeistellModal: () => void;
@@ -44,6 +45,7 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
   onChangeSummaryLevel,
   onAssignBuyer,
   onAssignCategory,
+  onUpdateNote,
   onTogglePhantomPart,
   onRemoveEntry,
   onOpenBeistellModal,
@@ -57,17 +59,17 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
   };
   const columns: ColumnDef[] = useMemo(
     () => [
-      { id: 'objekt', defaultWidth: 108, minWidth: 72 },
-      { id: 'bn', defaultWidth: 120, minWidth: 85 },
-      { id: 'bez1', defaultWidth: 185, minWidth: 100 },
-      { id: 'bez2', defaultWidth: 155, minWidth: 95 },
-      { id: 'buyer', defaultWidth: 165, minWidth: 110 },
-      { id: 'category', defaultWidth: 160, minWidth: 110 },
-      { id: 'path', defaultWidth: 250, minWidth: 120 },
-      { id: 'qtyBg', defaultWidth: 94, minWidth: 70 },
-      { id: 'qtyTotal', defaultWidth: 94, minWidth: 70 },
-      { id: 'note', defaultWidth: 145, minWidth: 90 },
-      { id: 'actions', defaultWidth: 46, minWidth: 42 },
+      { id: 'objekt', defaultWidth: 96, minWidth: 68 },
+      { id: 'bn', defaultWidth: 94, minWidth: 72 },
+      { id: 'bez1', defaultWidth: 175, minWidth: 90 },
+      { id: 'bez2', defaultWidth: 150, minWidth: 85 },
+      { id: 'buyer', defaultWidth: 148, minWidth: 100 },
+      { id: 'category', defaultWidth: 145, minWidth: 100 },
+      { id: 'path', defaultWidth: 225, minWidth: 110 },
+      { id: 'qtyBg', defaultWidth: 74, minWidth: 60 },
+      { id: 'qtyTotal', defaultWidth: 74, minWidth: 60 },
+      { id: 'note', defaultWidth: 155, minWidth: 95 },
+      { id: 'actions', defaultWidth: 44, minWidth: 38 },
     ],
     []
   );
@@ -302,8 +304,9 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
                       sortActive={sortMode === 'partnumber_asc' || sortMode === 'partnumber_desc'}
                       sortDirection={sortMode === 'partnumber_desc' ? 'desc' : 'asc'}
                       onSort={() => toggleSort('partnumber_asc', 'partnumber_desc')}
+                      title="Artikelnummer"
                     >
-                      Bauteilnummer
+                      Art.nr.
                     </ResizableTh>
                     <ResizableTh
                       colId="bez1"
@@ -313,8 +316,9 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
                       sortActive={sortMode === 'alpha_asc' || sortMode === 'alpha_desc'}
                       sortDirection={sortMode === 'alpha_desc' ? 'desc' : 'asc'}
                       onSort={() => toggleSort('alpha_asc', 'alpha_desc')}
+                      title="Bezeichnung 1"
                     >
-                      Bezeichnung 1
+                      Bez. 1
                     </ResizableTh>
                     <ResizableTh
                       colId="bez2"
@@ -324,8 +328,9 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
                       sortActive={sortMode === 'bez2_asc' || sortMode === 'bez2_desc'}
                       sortDirection={sortMode === 'bez2_desc' ? 'desc' : 'asc'}
                       onSort={() => toggleSort('bez2_asc', 'bez2_desc')}
+                      title="Bezeichnung 2 / Maße"
                     >
-                      Bezeichnung 2 / Maße
+                      Bez. 2 / Maße
                     </ResizableTh>
                     <ResizableTh
                       colId="buyer"
@@ -335,8 +340,9 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
                       sortActive={sortMode === 'buyer_asc' || sortMode === 'buyer_desc'}
                       sortDirection={sortMode === 'buyer_desc' ? 'desc' : 'asc'}
                       onSort={() => toggleSort('buyer_asc', 'buyer_desc')}
+                      title="Einkäufer / Beschaffung"
                     >
-                      Einkäufer / Beschaffung
+                      Einkäufer
                     </ResizableTh>
                     <ResizableTh
                       colId="category"
@@ -349,8 +355,14 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
                     >
                       Kategorie
                     </ResizableTh>
-                    <ResizableTh colId="path" width={getWidth('path')} onStartResize={startResize} onResetColumn={resetColumn}>
-                      Einbauort innerhalb der Baugruppe
+                    <ResizableTh
+                      colId="path"
+                      width={getWidth('path')}
+                      onStartResize={startResize}
+                      onResetColumn={resetColumn}
+                      title="Einbauort innerhalb der Baugruppe"
+                    >
+                      Einbauort
                     </ResizableTh>
                     <ResizableTh
                       colId="qtyBg"
@@ -361,8 +373,9 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
                       sortActive={sortMode === 'qty_bg_desc' || sortMode === 'qty_bg_asc'}
                       sortDirection={sortMode === 'qty_bg_asc' ? 'asc' : 'desc'}
                       onSort={() => toggleSort('qty_bg_asc', 'qty_bg_desc', 'desc')}
+                      title="Menge je Baugruppe"
                     >
-                      Menge / BG
+                      Anz./BG
                     </ResizableTh>
                     <ResizableTh
                       colId="qtyTotal"
@@ -473,7 +486,16 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
                         >
                           {formatQty(entry.totalAnzahl)}
                         </td>
-                        <td style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{entry.note}</td>
+                        <td>
+                          <input
+                            type="text"
+                            className="note-inline-input"
+                            style={{ minWidth: 90 }}
+                            placeholder="Hinweis…"
+                            value={entry.note}
+                            onChange={(e) => onUpdateNote(assignKey, e.target.value)}
+                          />
+                        </td>
                         <td style={{ textAlign: 'right' }}>
                           <button
                             type="button"

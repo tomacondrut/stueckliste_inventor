@@ -431,16 +431,16 @@ export async function buildSupplierExcelWorkbook(
   if (options.includeLieferabstimmung) {
     const showLoc = options.includeInstallationLocation;
     const combinedCols: DataColumnSpec[] = [
-      { header: 'Lieferant / Einkäufer', minWidth: 22, maxWidth: 32, bold: true },
-      { header: 'Kategorie', minWidth: 20, maxWidth: 28, bold: true },
-      { header: 'Bauteilnummer', minWidth: 15, maxWidth: 22, bold: true },
-      { header: 'Bezeichnung 1', minWidth: 24, maxWidth: 38, wrap: true },
-      { header: 'Bezeichnung 2 / Maße', minWidth: 20, maxWidth: 34, wrap: true },
-      { header: 'Beschreibung / Norm', minWidth: 22, maxWidth: 36, wrap: true },
-      { header: 'Gesamtmenge', minWidth: 14, maxWidth: 18, align: 'right', isNumeric: true, bold: true },
+      { header: 'Einkäufer', minWidth: 20, maxWidth: 30, bold: true },
+      { header: 'Kategorie', minWidth: 18, maxWidth: 28, bold: true },
+      { header: 'Art.nr.', minWidth: 11, maxWidth: 18, bold: true },
+      { header: 'Bez. 1', minWidth: 22, maxWidth: 36, wrap: true },
+      { header: 'Bez. 2 / Maße', minWidth: 18, maxWidth: 32, wrap: true },
+      { header: 'Beschreibung', minWidth: 20, maxWidth: 34, wrap: true },
+      { header: 'Gesamt', minWidth: 11, maxWidth: 16, align: 'right', isNumeric: true, bold: true },
     ];
     if (showLoc) {
-      combinedCols.push({ header: 'Verbaut in (Position & Menge)', minWidth: 34, maxWidth: 54, wrap: true });
+      combinedCols.push({ header: 'Verbaut in', minWidth: 32, maxWidth: 52, wrap: true });
     }
     combinedCols.push(
       { header: 'Hinweis', minWidth: 18, maxWidth: 32, wrap: true },
@@ -541,16 +541,16 @@ export async function buildSupplierExcelWorkbook(
     lieferabstimmungGroups.forEach((group, gIdx) => {
       const buyerArgb = hexToArgb(group.buyerColor, COLOR.petrol);
       const supCols: DataColumnSpec[] = [
-        { header: 'Pos.', minWidth: 7, maxWidth: 10, align: 'center', isNumeric: true },
-        { header: 'Kategorie', minWidth: 20, maxWidth: 28, bold: true },
-        { header: 'Bauteilnummer', minWidth: 15, maxWidth: 22, bold: true },
-        { header: 'Bezeichnung 1', minWidth: 24, maxWidth: 38, wrap: true },
-        { header: 'Bezeichnung 2 / Maße', minWidth: 20, maxWidth: 34, wrap: true },
-        { header: 'Beschreibung / Norm', minWidth: 22, maxWidth: 36, wrap: true },
-        { header: 'Gesamtmenge', minWidth: 14, maxWidth: 18, align: 'right', isNumeric: true, bold: true },
+        { header: 'Pos.', minWidth: 6, maxWidth: 9, align: 'center', isNumeric: true },
+        { header: 'Kategorie', minWidth: 18, maxWidth: 28, bold: true },
+        { header: 'Art.nr.', minWidth: 11, maxWidth: 18, bold: true },
+        { header: 'Bez. 1', minWidth: 22, maxWidth: 36, wrap: true },
+        { header: 'Bez. 2 / Maße', minWidth: 18, maxWidth: 32, wrap: true },
+        { header: 'Beschreibung', minWidth: 20, maxWidth: 34, wrap: true },
+        { header: 'Gesamt', minWidth: 11, maxWidth: 16, align: 'right', isNumeric: true, bold: true },
       ];
       if (showLoc) {
-        supCols.push({ header: 'Verbaut in (Position & Menge)', minWidth: 34, maxWidth: 54, wrap: true });
+        supCols.push({ header: 'Verbaut in', minWidth: 32, maxWidth: 52, wrap: true });
       }
       supCols.push(
         { header: 'Hinweis', minWidth: 18, maxWidth: 32, wrap: true },
@@ -645,23 +645,23 @@ export async function buildSupplierExcelWorkbook(
     const showLoc = options.includeInstallationLocation;
 
     const cols: DataColumnSpec[] = [
-      { header: 'Pos.', minWidth: 7, maxWidth: 10, align: 'center', isNumeric: true },
-      { header: 'Bauteilnummer', minWidth: 15, maxWidth: 22, bold: true },
-      { header: 'Bezeichnung 1', minWidth: 24, maxWidth: 38, wrap: true },
-      { header: 'Typ', minWidth: 15, maxWidth: 22 },
-      { header: 'Bezeichnung 2 / Maße', minWidth: 20, maxWidth: 34, wrap: true },
-      { header: 'Beschreibung', minWidth: 22, maxWidth: 36, wrap: true },
+      { header: 'Pos.', minWidth: 6, maxWidth: 9, align: 'center', isNumeric: true },
+      { header: 'Art.nr.', minWidth: 11, maxWidth: 18, bold: true },
+      { header: 'Bez. 1', minWidth: 22, maxWidth: 36, wrap: true },
+      { header: 'Typ', minWidth: 14, maxWidth: 20 },
+      { header: 'Bez. 2 / Maße', minWidth: 18, maxWidth: 32, wrap: true },
+      { header: 'Beschreibung', minWidth: 20, maxWidth: 34, wrap: true },
     ];
     const buyerColIdx = showBuyer ? cols.length : -1;
-    if (showBuyer) cols.push({ header: 'Einkäufer', minWidth: 20, maxWidth: 30, bold: true });
+    if (showBuyer) cols.push({ header: 'Einkäufer', minWidth: 18, maxWidth: 28, bold: true });
     const catColIdx = cols.length;
-    cols.push({ header: 'Kategorie', minWidth: 20, maxWidth: 28, bold: true });
+    cols.push({ header: 'Kategorie', minWidth: 18, maxWidth: 28, bold: true });
     const qtyColIdx = cols.length;
-    cols.push({ header: 'Gesamtmenge', minWidth: 14, maxWidth: 18, align: 'right', isNumeric: true, bold: true });
+    cols.push({ header: 'Gesamt', minWidth: 11, maxWidth: 16, align: 'right', isNumeric: true, bold: true });
     if (showLoc) {
-      cols.push({ header: 'Verbaut in (Position & Menge)', minWidth: 34, maxWidth: 54, wrap: true });
+      cols.push({ header: 'Verbaut in', minWidth: 32, maxWidth: 52, wrap: true });
     }
-    cols.push({ header: 'Hinweis', minWidth: 20, maxWidth: 34, wrap: true });
+    cols.push({ header: 'Hinweis', minWidth: 18, maxWidth: 34, wrap: true });
 
     const sheetNameAgg = makeUniqueSheetName('Beistellteile_Gesamt', usedNames);
     const { ws: wsAgg, headerRowNumber: hdrAgg } = initStyledDataSheet(
@@ -768,26 +768,26 @@ export async function buildSupplierExcelWorkbook(
     const isRolledUp = options.byAssemblySummaryLevel > 0;
 
     const cols: DataColumnSpec[] = [
-      { header: 'BG Objekt', minWidth: 11, maxWidth: 16, bold: true },
-      { header: 'BG Bauteilnr.', minWidth: 13, maxWidth: 20 },
-      { header: 'BG Bezeichnung', minWidth: 24, maxWidth: 36, wrap: true, bold: true },
-      { header: 'BG Menge', minWidth: 11, maxWidth: 14, align: 'right', isNumeric: true },
-      { header: isRolledUp ? 'Art.-Pos.' : 'Objekt', minWidth: 10, maxWidth: 18, align: isRolledUp ? 'center' : 'left', isNumeric: isRolledUp },
-      { header: 'Bauteilnummer', minWidth: 14, maxWidth: 22, bold: true },
-      { header: 'Bezeichnung 1', minWidth: 24, maxWidth: 36, wrap: true },
-      { header: 'Bezeichnung 2 / Maße', minWidth: 18, maxWidth: 32, wrap: true },
-      { header: 'Beschreibung', minWidth: 20, maxWidth: 34, wrap: true },
+      { header: 'BG Objekt', minWidth: 10, maxWidth: 15, bold: true },
+      { header: 'BG Art.nr.', minWidth: 11, maxWidth: 16 },
+      { header: 'BG Bez.', minWidth: 22, maxWidth: 34, wrap: true, bold: true },
+      { header: 'BG Anz.', minWidth: 9, maxWidth: 12, align: 'right', isNumeric: true },
+      { header: isRolledUp ? 'Pos.' : 'Objekt', minWidth: 9, maxWidth: 16, align: isRolledUp ? 'center' : 'left', isNumeric: isRolledUp },
+      { header: 'Art.nr.', minWidth: 11, maxWidth: 18, bold: true },
+      { header: 'Bez. 1', minWidth: 22, maxWidth: 34, wrap: true },
+      { header: 'Bez. 2 / Maße', minWidth: 18, maxWidth: 30, wrap: true },
+      { header: 'Beschreibung', minWidth: 18, maxWidth: 32, wrap: true },
     ];
     const buyerColIdx = showBuyer ? cols.length : -1;
-    if (showBuyer) cols.push({ header: 'Einkäufer', minWidth: 20, maxWidth: 28, bold: true });
+    if (showBuyer) cols.push({ header: 'Einkäufer', minWidth: 18, maxWidth: 28, bold: true });
     const catColIdx = cols.length;
-    cols.push({ header: 'Kategorie', minWidth: 20, maxWidth: 28, bold: true });
-    if (showLoc) cols.push({ header: 'Einbauort innerhalb BG', minWidth: 28, maxWidth: 46, wrap: true });
+    cols.push({ header: 'Kategorie', minWidth: 18, maxWidth: 28, bold: true });
+    if (showLoc) cols.push({ header: 'Einbauort', minWidth: 26, maxWidth: 44, wrap: true });
     const qtyBgColIdx = cols.length;
-    cols.push({ header: 'Menge / BG', minWidth: 12, maxWidth: 15, align: 'right', isNumeric: true });
+    cols.push({ header: 'Anz./BG', minWidth: 10, maxWidth: 14, align: 'right', isNumeric: true });
     const qtyTotalColIdx = cols.length;
-    cols.push({ header: 'Gesamtmenge', minWidth: 14, maxWidth: 17, align: 'right', isNumeric: true, bold: true });
-    cols.push({ header: 'Hinweis', minWidth: 18, maxWidth: 30, wrap: true });
+    cols.push({ header: 'Gesamt', minWidth: 11, maxWidth: 16, align: 'right', isNumeric: true, bold: true });
+    cols.push({ header: 'Hinweis', minWidth: 18, maxWidth: 32, wrap: true });
 
     const sheetNameAsm = makeUniqueSheetName('Beistellteile_Baugruppen', usedNames);
     const { ws: wsAsm, headerRowNumber: hdrAsm } = initStyledDataSheet(
@@ -889,18 +889,19 @@ export async function buildSupplierExcelWorkbook(
   if (options.includeFastenersList) {
     const showLoc = options.includeInstallationLocation;
     const cols: DataColumnSpec[] = [
-      { header: 'Pos.', minWidth: 7, maxWidth: 10, align: 'center', isNumeric: true },
-      { header: 'Bauteilnummer', minWidth: 15, maxWidth: 22, bold: true },
-      { header: 'Bezeichnung 1', minWidth: 24, maxWidth: 36, wrap: true },
-      { header: 'Bezeichnung 2 / Maße', minWidth: 20, maxWidth: 32, wrap: true },
-      { header: 'Beschreibung / Norm', minWidth: 24, maxWidth: 38, wrap: true },
-      { header: 'Gesamtmenge', minWidth: 15, maxWidth: 18, align: 'right', isNumeric: true, bold: true },
-      { header: 'In Beistell-BG', minWidth: 15, maxWidth: 18, align: 'right', isNumeric: true },
-      { header: 'Außerhalb BG', minWidth: 15, maxWidth: 18, align: 'right', isNumeric: true },
+      { header: 'Pos.', minWidth: 6, maxWidth: 9, align: 'center', isNumeric: true },
+      { header: 'Art.nr.', minWidth: 11, maxWidth: 18, bold: true },
+      { header: 'Bez. 1', minWidth: 22, maxWidth: 34, wrap: true },
+      { header: 'Bez. 2 / Maße', minWidth: 18, maxWidth: 30, wrap: true },
+      { header: 'Beschreibung', minWidth: 22, maxWidth: 36, wrap: true },
+      { header: 'Gesamt', minWidth: 11, maxWidth: 16, align: 'right', isNumeric: true, bold: true },
+      { header: 'In Beistell-BG', minWidth: 13, maxWidth: 16, align: 'right', isNumeric: true },
+      { header: 'Außerhalb BG', minWidth: 13, maxWidth: 16, align: 'right', isNumeric: true },
     ];
     if (showLoc) {
-      cols.push({ header: 'Verbauorte (Position & Menge)', minWidth: 34, maxWidth: 54, wrap: true });
+      cols.push({ header: 'Verbaut in', minWidth: 32, maxWidth: 52, wrap: true });
     }
+    cols.push({ header: 'Hinweis', minWidth: 18, maxWidth: 32, wrap: true });
 
     const sheetNameFast = makeUniqueSheetName('Befestigungsmaterial', usedNames);
     const { ws: wsFast, headerRowNumber: hdrFast } = initStyledDataSheet(
@@ -941,6 +942,7 @@ export async function buildSupplierExcelWorkbook(
           .join('\n');
         values.push(usageLines);
       }
+      values.push(f.note || '');
 
       sumTotal = roundQty(sumTotal + f.totalAnzahl);
       sumInBg = roundQty(sumInBg + f.inBeistellBgAnzahl);
@@ -1015,18 +1017,18 @@ export async function buildSupplierExcelWorkbook(
 
     const showBuyer = options.includeBuyerColumn;
     const cols: DataColumnSpec[] = [
-      { header: 'Objekt', minWidth: 18, maxWidth: 32, bold: true },
-      { header: 'Ebene', minWidth: 8, maxWidth: 10, align: 'center', isNumeric: true },
-      { header: 'Bauteilnummer', minWidth: 15, maxWidth: 22, bold: true },
-      { header: 'Anzahl', minWidth: 10, maxWidth: 13, align: 'right', isNumeric: true },
-      { header: 'Gesamt', minWidth: 11, maxWidth: 14, align: 'right', isNumeric: true, bold: true },
-      { header: 'Bezeichnung 1', minWidth: 24, maxWidth: 38, wrap: true },
-      { header: 'Bezeichnung 2 / Maße', minWidth: 20, maxWidth: 34, wrap: true },
-      { header: 'Beschreibung', minWidth: 22, maxWidth: 36, wrap: true },
-      { header: 'Beistellteil-Status', minWidth: 18, maxWidth: 24, align: 'center', bold: true },
+      { header: 'Objekt', minWidth: 16, maxWidth: 28, bold: true },
+      { header: 'Ebene', minWidth: 7, maxWidth: 9, align: 'center', isNumeric: true },
+      { header: 'Art.nr.', minWidth: 11, maxWidth: 18, bold: true },
+      { header: 'Anz.', minWidth: 8, maxWidth: 11, align: 'right', isNumeric: true },
+      { header: 'Ges.', minWidth: 9, maxWidth: 12, align: 'right', isNumeric: true, bold: true },
+      { header: 'Bez. 1', minWidth: 22, maxWidth: 36, wrap: true },
+      { header: 'Bez. 2 / Maße', minWidth: 18, maxWidth: 32, wrap: true },
+      { header: 'Beschreibung', minWidth: 20, maxWidth: 34, wrap: true },
+      { header: 'Status', minWidth: 15, maxWidth: 22, align: 'center', bold: true },
     ];
     const buyerColIdx = showBuyer ? cols.length : -1;
-    if (showBuyer) cols.push({ header: 'Einkäufer', minWidth: 20, maxWidth: 28, bold: true });
+    if (showBuyer) cols.push({ header: 'Einkäufer', minWidth: 18, maxWidth: 28, bold: true });
     const catColIdx = cols.length;
     cols.push({ header: 'Kategorie', minWidth: 18, maxWidth: 26, bold: true });
     cols.push({ header: 'Hinweis', minWidth: 18, maxWidth: 32, wrap: true });
@@ -1082,7 +1084,7 @@ export async function buildSupplierExcelWorkbook(
         status,
       ];
       if (showBuyer) values.push(buyer ? buyer.name : '');
-      values.push(cat ? cat.name : '', isB ? getBeistellteilNote(r.item, ctx.beistellConfig) : '');
+      values.push(cat ? cat.name : '', getBeistellteilNote(r.item, ctx.beistellConfig));
 
       const row = wsBom.getRow(rIdx);
       row.height = estimateRowHeight(values, estWidths);

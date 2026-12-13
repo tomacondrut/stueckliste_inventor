@@ -66,17 +66,17 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
   };
   const columns: ColumnDef[] = useMemo(
     () => [
-      { id: 'pos', defaultWidth: 52, minWidth: 42 },
-      { id: 'bn', defaultWidth: 120, minWidth: 85 },
-      { id: 'bez1', defaultWidth: 185, minWidth: 100 },
-      { id: 'bez2', defaultWidth: 155, minWidth: 95 },
-      { id: 'beschr', defaultWidth: 155, minWidth: 95 },
-      { id: 'buyer', defaultWidth: 165, minWidth: 110 },
-      { id: 'category', defaultWidth: 160, minWidth: 110 },
-      { id: 'gesamt', defaultWidth: 98, minWidth: 75 },
-      { id: 'usages', defaultWidth: 320, minWidth: 150 },
-      { id: 'note', defaultWidth: 160, minWidth: 100 },
-      { id: 'actions', defaultWidth: 48, minWidth: 42 },
+      { id: 'pos', defaultWidth: 46, minWidth: 38 },
+      { id: 'bn', defaultWidth: 94, minWidth: 72 },
+      { id: 'bez1', defaultWidth: 175, minWidth: 90 },
+      { id: 'bez2', defaultWidth: 150, minWidth: 85 },
+      { id: 'beschr', defaultWidth: 150, minWidth: 85 },
+      { id: 'buyer', defaultWidth: 148, minWidth: 100 },
+      { id: 'category', defaultWidth: 145, minWidth: 100 },
+      { id: 'gesamt', defaultWidth: 76, minWidth: 60 },
+      { id: 'usages', defaultWidth: 280, minWidth: 140 },
+      { id: 'note', defaultWidth: 155, minWidth: 95 },
+      { id: 'actions', defaultWidth: 44, minWidth: 38 },
     ],
     []
   );
@@ -314,8 +314,9 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                   sortActive={sortMode === 'partnumber_asc' || sortMode === 'partnumber_desc'}
                   sortDirection={sortMode === 'partnumber_desc' ? 'desc' : 'asc'}
                   onSort={() => toggleSort('partnumber_asc', 'partnumber_desc')}
+                  title="Artikelnummer"
                 >
-                  Bauteilnummer
+                  Art.nr.
                 </ResizableTh>
                 <ResizableTh
                   colId="bez1"
@@ -325,8 +326,9 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                   sortActive={sortMode === 'alpha_asc' || sortMode === 'alpha_desc'}
                   sortDirection={sortMode === 'alpha_desc' ? 'desc' : 'asc'}
                   onSort={() => toggleSort('alpha_asc', 'alpha_desc')}
+                  title="Bezeichnung 1"
                 >
-                  Bezeichnung 1
+                  Bez. 1
                 </ResizableTh>
                 <ResizableTh
                   colId="bez2"
@@ -336,8 +338,9 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                   sortActive={sortMode === 'bez2_asc' || sortMode === 'bez2_desc'}
                   sortDirection={sortMode === 'bez2_desc' ? 'desc' : 'asc'}
                   onSort={() => toggleSort('bez2_asc', 'bez2_desc')}
+                  title="Bezeichnung 2 / Maße"
                 >
-                  Bezeichnung 2 / Maße
+                  Bez. 2 / Maße
                 </ResizableTh>
                 <ResizableTh
                   colId="beschr"
@@ -358,8 +361,9 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                   sortActive={sortMode === 'buyer_asc' || sortMode === 'buyer_desc'}
                   sortDirection={sortMode === 'buyer_desc' ? 'desc' : 'asc'}
                   onSort={() => toggleSort('buyer_asc', 'buyer_desc')}
+                  title="Einkäufer / Beschaffung"
                 >
-                  Einkäufer / Beschaffung
+                  Einkäufer
                 </ResizableTh>
                 <ResizableTh
                   colId="category"
@@ -381,14 +385,21 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                   sortActive={sortMode === 'qty_desc' || sortMode === 'qty_asc'}
                   sortDirection={sortMode === 'qty_asc' ? 'asc' : 'desc'}
                   onSort={() => toggleSort('qty_asc', 'qty_desc', 'desc')}
+                  title="Gesamtmenge"
                 >
-                  Gesamtmenge
+                  Gesamt
                 </ResizableTh>
-                <ResizableTh colId="usages" width={getWidth('usages')} onStartResize={startResize} onResetColumn={resetColumn}>
-                  Verbaut in (Baugruppen & Positionen)
+                <ResizableTh
+                  colId="usages"
+                  width={getWidth('usages')}
+                  onStartResize={startResize}
+                  onResetColumn={resetColumn}
+                  title="Verbaut in (Baugruppen & Positionen)"
+                >
+                  Verbaut in
                 </ResizableTh>
                 <ResizableTh colId="note" width={getWidth('note')} onStartResize={startResize} onResetColumn={resetColumn}>
-                  Hinweis (PDF)
+                  Hinweis
                 </ResizableTh>
                 <th style={{ width: getWidth('actions') }}></th>
               </tr>

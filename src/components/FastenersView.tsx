@@ -32,6 +32,7 @@ interface FastenersViewProps {
   onRemoveKeyword: (kw: string) => void;
   onOpenFilterModal: () => void;
   onExportFastenersPdf: () => void;
+  onUpdateNote: (keyOrPartNumber: string, note: string) => void;
   onAssignAllToBeistellteile: (buyerId: string | null, categoryId: string | null) => void;
 }
 
@@ -46,6 +47,7 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
   onRemoveKeyword,
   onOpenFilterModal,
   onExportFastenersPdf,
+  onUpdateNote,
   onAssignAllToBeistellteile,
 }) => {
   const toggleSort = (asc: SortMode, desc: SortMode, defaultDir: 'asc' | 'desc' = 'asc') => {
@@ -63,13 +65,14 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
   const [assignedFeedback, setAssignedFeedback] = useState<string | null>(null);
   const columns: ColumnDef[] = useMemo(
     () => [
-      { id: 'pos', defaultWidth: 58, minWidth: 44 },
-      { id: 'bn', defaultWidth: 130, minWidth: 85 },
-      { id: 'bez1', defaultWidth: 195, minWidth: 100 },
-      { id: 'bez2', defaultWidth: 185, minWidth: 100 },
-      { id: 'beschr', defaultWidth: 225, minWidth: 100 },
-      { id: 'gesamt', defaultWidth: 125, minWidth: 82 },
-      { id: 'usages', defaultWidth: 380, minWidth: 160 },
+      { id: 'pos', defaultWidth: 46, minWidth: 38 },
+      { id: 'bn', defaultWidth: 94, minWidth: 72 },
+      { id: 'bez1', defaultWidth: 175, minWidth: 90 },
+      { id: 'bez2', defaultWidth: 165, minWidth: 90 },
+      { id: 'beschr', defaultWidth: 195, minWidth: 90 },
+      { id: 'gesamt', defaultWidth: 92, minWidth: 68 },
+      { id: 'usages', defaultWidth: 300, minWidth: 140 },
+      { id: 'note', defaultWidth: 160, minWidth: 95 },
     ],
     []
   );
@@ -313,8 +316,9 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
                     sortActive={sortMode === 'partnumber_asc' || sortMode === 'partnumber_desc'}
                     sortDirection={sortMode === 'partnumber_desc' ? 'desc' : 'asc'}
                     onSort={() => toggleSort('partnumber_asc', 'partnumber_desc')}
+                    title="Artikelnummer"
                   >
-                    Bauteilnummer
+                    Art.nr.
                   </ResizableTh>
                   <ResizableTh
                     colId="bez1"
@@ -324,8 +328,9 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
                     sortActive={sortMode === 'alpha_asc' || sortMode === 'alpha_desc'}
                     sortDirection={sortMode === 'alpha_desc' ? 'desc' : 'asc'}
                     onSort={() => toggleSort('alpha_asc', 'alpha_desc')}
+                    title="Bezeichnung 1"
                   >
-                    Bezeichnung 1
+                    Bez. 1
                   </ResizableTh>
                   <ResizableTh
                     colId="bez2"
@@ -335,8 +340,9 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
                     sortActive={sortMode === 'bez2_asc' || sortMode === 'bez2_desc'}
                     sortDirection={sortMode === 'bez2_desc' ? 'desc' : 'asc'}
                     onSort={() => toggleSort('bez2_asc', 'bez2_desc')}
+                    title="Bezeichnung 2 / Maße"
                   >
-                    Bezeichnung 2 / Maße
+                    Bez. 2 / Maße
                   </ResizableTh>
                   <ResizableTh
                     colId="beschr"
@@ -346,8 +352,9 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
                     sortActive={sortMode === 'beschr_asc' || sortMode === 'beschr_desc'}
                     sortDirection={sortMode === 'beschr_desc' ? 'desc' : 'asc'}
                     onSort={() => toggleSort('beschr_asc', 'beschr_desc')}
+                    title="Beschreibung / Norm"
                   >
-                    Beschreibung / Norm
+                    Beschreibung
                   </ResizableTh>
                   <ResizableTh
                     colId="gesamt"
@@ -358,16 +365,28 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
                     sortActive={sortMode === 'qty_desc' || sortMode === 'qty_asc'}
                     sortDirection={sortMode === 'qty_asc' ? 'asc' : 'desc'}
                     onSort={() => toggleSort('qty_asc', 'qty_desc', 'desc')}
+                    title="Gesamtmenge"
                   >
-                    Gesamtmenge
+                    Gesamt
                   </ResizableTh>
-                  <ResizableTh colId="usages" width={getWidth('usages')} onStartResize={startResize} onResetColumn={resetColumn}>
-                    Verbauorte (Position & Menge)
+                  <ResizableTh
+                    colId="usages"
+                    width={getWidth('usages')}
+                    onStartResize={startResize}
+                    onResetColumn={resetColumn}
+                    title="Verbauorte (Position & Menge)"
+                  >
+                    Verbaut in
+                  </ResizableTh>
+                  <ResizableTh colId="note" width={getWidth('note')} onStartResize={startResize} onResetColumn={resetColumn}>
+                    Hinweis
                   </ResizableTh>
                 </tr>
               </thead>
               <tbody>
-                {items.map((item, idx) => (
+                {items.map((item, idx) => {
+                  const noteKey = item.bauteilnummer || item.usages[0]?.item.id || item.key;
+                  return (
                   <tr key={item.key}>
                     <td className="mono" style={{ color: 'var(--ink-muted)' }}>
                       {idx + 1}
@@ -422,8 +441,19 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
                         ))}
                       </div>
                     </td>
+                    <td>
+                      <input
+                        type="text"
+                        className="note-inline-input"
+                        style={{ minWidth: 90 }}
+                        placeholder="Hinweis…"
+                        value={item.note}
+                        onChange={(e) => onUpdateNote(noteKey, e.target.value)}
+                      />
+                    </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

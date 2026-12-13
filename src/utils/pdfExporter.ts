@@ -23,6 +23,7 @@ import {
   buildLieferabstimmungGroups,
   evaluateFilterVisibility,
   formatQty,
+  getBeistellteilNote,
   getBuyerById,
   getCategoryById,
   getExpandedIdsForDepth,
@@ -558,19 +559,18 @@ export function generateSupplierPdf(
           cursorY += 5;
         }
 
-        const hasNotes = group.items.some((it) => it.note.trim().length > 0);
         const showLoc = options.includeInstallationLocation;
         const headRow = [
           'Pos.',
           'Kategorie',
-          'Bauteilnr.',
-          'Bezeichnung 1',
-          'Bezeichnung 2 / Maße',
-          'Beschreibung / Norm',
+          'Art.nr.',
+          'Bez. 1',
+          'Bez. 2 / Maße',
+          'Beschreibung',
           'Gesamt',
         ];
-        if (showLoc) headRow.push('Verbaut in (Position & Menge)');
-        if (hasNotes) headRow.push('Hinweis');
+        if (showLoc) headRow.push('Verbaut in');
+        headRow.push('Hinweis');
 
         const catColorsPerRow: ([number, number, number] | null)[] = [];
         const body = group.items.map((it, idx) => {
@@ -597,7 +597,7 @@ export function generateSupplierPdf(
               .join('\n');
             row.push(sanitizePdfText(usageLines));
           }
-          if (hasNotes) row.push(sanitizePdfText(it.note || ''));
+          row.push(sanitizePdfText(it.note || ''));
           return row;
         });
 
@@ -607,26 +607,26 @@ export function generateSupplierPdf(
           7.8,
           'bold',
           5.0,
-          26,
-          options.orientation === 'landscape' ? (showLoc ? 46 : 52) : showLoc ? 34 : 39
+          24,
+          options.orientation === 'landscape' ? (showLoc ? 44 : 50) : showLoc ? 32 : 38
         );
         const bnColWidth = computeFitColumnWidth(
           doc,
-          ['Bauteilnr.', ...body.map((r) => String(r[2]))],
+          ['Art.nr.', ...body.map((r) => String(r[2]))],
           7.8,
           'bold',
-          4.5,
-          22,
-          32
+          4.2,
+          17,
+          26
         );
         const qtyColWidth = computeFitColumnWidth(
           doc,
           ['Gesamt', ...body.map((r) => String(r[6]))],
           7.8,
           'bold',
-          4.5,
-          19,
-          26
+          4.2,
+          16,
+          24
         );
 
         const supColumnStyles: UserOptions['columnStyles'] = {
@@ -702,11 +702,10 @@ export function generateSupplierPdf(
       doc.text('Keine Beistellteile im gewählten Umfang vorhanden.', marginX + 4, cursorY + 3);
       cursorY += 10;
     } else {
-      const hasAnyNote = aggregated.some((a) => a.note.trim().length > 0);
       const showLoc = options.includeInstallationLocation;
       const showBuyer = options.includeBuyerColumn;
 
-      const headRow = ['#', 'Bauteilnr.', 'Bezeichnung 1', 'Bezeichnung 2 / Maße', 'Beschreibung'];
+      const headRow = ['#', 'Art.nr.', 'Bez. 1', 'Bez. 2 / Maße', 'Beschreibung'];
       let nextColIdx = 5;
       const buyerColIdx = showBuyer ? nextColIdx++ : -1;
       if (showBuyer) headRow.push('Einkäufer');
@@ -715,8 +714,8 @@ export function generateSupplierPdf(
       const qtyColIdx = nextColIdx++;
       headRow.push('Gesamt');
       const locColIdx = showLoc ? nextColIdx++ : -1;
-      if (showLoc) headRow.push('Verbaut in (Position & Menge)');
-      if (hasAnyNote) headRow.push('Hinweis');
+      if (showLoc) headRow.push('Verbaut in');
+      headRow.push('Hinweis');
 
       const buyerColorsPerRow: ([number, number, number] | null)[] = [];
       const catColorsPerRow: ([number, number, number] | null)[] = [];
@@ -757,18 +756,18 @@ export function generateSupplierPdf(
           row.push(sanitizePdfText(usageLinesList.join('\n')));
         }
 
-        if (hasAnyNote) row.push(sanitizePdfText(agg.note || ''));
+        row.push(sanitizePdfText(agg.note || ''));
         return row;
       });
 
       const bnColWidth = computeFitColumnWidth(
         doc,
-        ['Bauteilnr.', ...body.map((r) => String(r[1]))],
+        ['Art.nr.', ...body.map((r) => String(r[1]))],
         7.6,
         'bold',
-        4.5,
-        21,
-        31
+        4.2,
+        16,
+        26
       );
       const catColWidth = computeFitColumnWidth(
         doc,
@@ -776,17 +775,17 @@ export function generateSupplierPdf(
         7.6,
         'bold',
         5.0,
-        25,
-        options.orientation === 'landscape' ? (showLoc ? 44 : 52) : showLoc ? 32 : 39
+        24,
+        options.orientation === 'landscape' ? (showLoc ? 42 : 48) : showLoc ? 30 : 38
       );
       const qtyColWidth = computeFitColumnWidth(
         doc,
         ['Gesamt', ...body.map((r) => String(r[qtyColIdx]))],
         7.6,
         'bold',
-        4.5,
-        18,
-        25
+        4.2,
+        16,
+        24
       );
       const columnStyles: UserOptions['columnStyles'] = {
         0: { cellWidth: 13, halign: 'center', cellPadding: { top: 2, bottom: 2, left: 1.2, right: 1.2 } },
@@ -909,8 +908,8 @@ export function generateSupplierPdf(
 
         const headRow = [
           isRolledUp ? '#' : 'Objekt',
-          'Bauteilnr.',
-          'Bezeichnung / Maße',
+          'Art.nr.',
+          'Bez. / Maße',
           'Beschreibung',
         ];
         let nextColIdx = 4;
@@ -920,11 +919,11 @@ export function generateSupplierPdf(
         headRow.push('Kategorie');
         if (showLoc) {
           nextColIdx++;
-          headRow.push('Einbauort innerhalb BG');
+          headRow.push('Einbauort');
         }
         const qtyBgIdx = nextColIdx++;
         const qtyTotalIdx = nextColIdx++;
-        headRow.push('Menge/BG', 'Gesamt');
+        headRow.push('Anz./BG', 'Gesamt', 'Hinweis');
 
         const buyerColorsPerRow: ([number, number, number] | null)[] = [];
         const catColorsPerRow: ([number, number, number] | null)[] = [];
@@ -946,18 +945,22 @@ export function generateSupplierPdf(
           if (showBuyer) row.push(sanitizePdfText(buyer ? buyer.name : '-'));
           row.push(sanitizePdfText(cat ? cat.name : '-'));
           if (showLoc) row.push(sanitizePdfText(entry.relativePath));
-          row.push(formatQty(entry.anzahlPerAssembly), formatQty(entry.totalAnzahl));
+          row.push(
+            formatQty(entry.anzahlPerAssembly),
+            formatQty(entry.totalAnzahl),
+            sanitizePdfText(entry.note || '')
+          );
           return row;
         });
 
         const bnColWidth = computeFitColumnWidth(
           doc,
-          ['Bauteilnr.', ...body.map((r) => String(r[1]))],
+          ['Art.nr.', ...body.map((r) => String(r[1]))],
           7.5,
           'bold',
-          4.5,
-          21,
-          31
+          4.2,
+          16,
+          26
         );
         const catColWidth = computeFitColumnWidth(
           doc,
@@ -965,26 +968,26 @@ export function generateSupplierPdf(
           7.5,
           'bold',
           5.0,
-          25,
-          options.orientation === 'landscape' ? (showLoc ? 44 : 52) : showLoc ? 32 : 39
+          24,
+          options.orientation === 'landscape' ? (showLoc ? 42 : 48) : showLoc ? 30 : 38
         );
         const qtyBgWidth = computeFitColumnWidth(
           doc,
-          ['Menge/BG', ...body.map((r) => String(r[qtyBgIdx]))],
+          ['Anz./BG', ...body.map((r) => String(r[qtyBgIdx]))],
           7.5,
           'normal',
-          4.5,
-          18,
-          24
+          4.2,
+          16,
+          22
         );
         const qtyTotalWidth = computeFitColumnWidth(
           doc,
           ['Gesamt', ...body.map((r) => String(r[qtyTotalIdx]))],
           7.5,
           'bold',
-          4.5,
-          18,
-          25
+          4.2,
+          16,
+          24
         );
         const columnStyles: UserOptions['columnStyles'] = {
           0: isRolledUp
@@ -1077,13 +1080,14 @@ export function generateSupplierPdf(
 
       const headRow = [
         'Pos.',
-        'Bauteilnr.',
-        'Bezeichnung 1',
-        'Bezeichnung 2 / Maße',
-        'Beschreibung / Norm',
+        'Art.nr.',
+        'Bez. 1',
+        'Bez. 2 / Maße',
+        'Beschreibung',
         'Gesamt',
       ];
-      if (showLoc) headRow.push('Verbauorte (Position & Menge)');
+      if (showLoc) headRow.push('Verbaut in');
+      headRow.push('Hinweis');
 
       const body = fasteners.map((f, idx) => {
         const row = [
@@ -1103,17 +1107,27 @@ export function generateSupplierPdf(
             .join('\n');
           row.push(sanitizePdfText(usageLines));
         }
+        row.push(sanitizePdfText(f.note || ''));
         return row;
       });
 
+      const fastBnWidth = computeFitColumnWidth(
+        doc,
+        ['Art.nr.', ...body.map((r) => String(r[1]))],
+        7.8,
+        'bold',
+        4.2,
+        16,
+        26
+      );
       const columnStyles: UserOptions['columnStyles'] = {
         0: { cellWidth: 13, halign: 'center', cellPadding: { top: 2, bottom: 2, left: 1.2, right: 1.2 } },
-        1: { cellWidth: 23, fontStyle: 'bold' },
-        5: { cellWidth: 19, halign: 'right', fontStyle: 'bold', textColor: tealText },
+        1: { cellWidth: fastBnWidth, fontStyle: 'bold' },
+        5: { cellWidth: 18, halign: 'right', fontStyle: 'bold', textColor: tealText },
       };
       if (showLoc) {
         columnStyles[6] = {
-          cellWidth: options.orientation === 'landscape' ? 78 : 48,
+          cellWidth: options.orientation === 'landscape' ? 66 : 42,
           fontSize: 7.1,
         };
       }
@@ -1230,8 +1244,19 @@ export function generateSupplierPdf(
         sanitizePdfText(row.item.bezeichnung2 || ''),
         sanitizePdfText(row.item.beschreibung || ''),
         sanitizePdfText(statusLabel),
+        sanitizePdfText(getBeistellteilNote(row.item, ctx.beistellConfig)),
       ];
     });
+
+    const bomBnWidth = computeFitColumnWidth(
+      doc,
+      ['Art.nr.', ...body.map((r) => String(r[1]))],
+      7.2,
+      'bold',
+      4.0,
+      16,
+      25
+    );
 
     runAutoTable(doc, {
       startY: cursorY,
@@ -1239,21 +1264,22 @@ export function generateSupplierPdf(
       head: [
         [
           'Objekt',
-          'Bauteilnr.',
+          'Art.nr.',
           'Anz.',
           'Ges.',
-          'Bezeichnung 1',
-          'Bezeichnung 2',
+          'Bez. 1',
+          'Bez. 2 / Maße',
           'Beschreibung',
           options.includeBuyerColumn ? 'Status / Einkäufer' : 'Status',
+          'Hinweis',
         ],
       ],
       body,
       theme: 'grid',
       styles: {
         font: 'helvetica',
-        fontSize: 7.2,
-        cellPadding: 1.5,
+        fontSize: 7.1,
+        cellPadding: 1.4,
         textColor: primaryDark,
         lineColor: borderLight,
         lineWidth: 0.15,
@@ -1262,14 +1288,14 @@ export function generateSupplierPdf(
         fillColor: primaryDark,
         textColor: [255, 255, 255],
         fontStyle: 'bold',
-        fontSize: 7.4,
+        fontSize: 7.3,
       },
       columnStyles: {
-        0: { cellWidth: options.orientation === 'landscape' ? 44 : 34 },
-        1: { cellWidth: 23 },
-        2: { cellWidth: 14, halign: 'right' },
-        3: { cellWidth: 15, halign: 'right' },
-        7: { cellWidth: 30, halign: 'center' },
+        0: { cellWidth: options.orientation === 'landscape' ? 38 : 28 },
+        1: { cellWidth: bomBnWidth },
+        2: { cellWidth: 12, halign: 'right' },
+        3: { cellWidth: 13, halign: 'right' },
+        7: { cellWidth: options.includeBuyerColumn ? 27 : 22, halign: 'center' },
       },
       didParseCell: (data) => {
         if (data.section === 'body') {

@@ -353,7 +353,7 @@ export const FilterModal: React.FC<FilterModalProps> = ({
                   <h3>Suchbegriff eingeben</h3>
                   <p>
                     Geben Sie z.B. <strong>„Schraube“</strong>, <strong>„Blech“</strong> oder eine
-                    Bauteilnummer ein. Alle passenden Objekte erscheinen hier mit Häkchen.
+                    Artikelnummer ein. Alle passenden Objekte erscheinen hier mit Häkchen.
                   </p>
                 </div>
               ) : candidates.length === 0 ? (

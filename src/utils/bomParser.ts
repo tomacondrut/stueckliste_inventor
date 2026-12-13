@@ -1713,12 +1713,14 @@ export function buildAggregatedFasteners(
     const outBgQty = coveringBg ? 0 : item.totalAnzahl;
 
     const existing = map.get(key);
+    const note = getBeistellteilNote(item, beistellConfig);
     if (existing) {
       existing.totalAnzahl = roundQty(existing.totalAnzahl + item.totalAnzahl);
       existing.occurrencesCount += 1;
       existing.inBeistellBgCount += coveringBg ? 1 : 0;
       existing.inBeistellBgAnzahl = roundQty(existing.inBeistellBgAnzahl + inBgQty);
       existing.outsideBeistellBgAnzahl = roundQty(existing.outsideBeistellBgAnzahl + outBgQty);
+      if (!existing.note && note) existing.note = note;
       existing.usages.push(usage);
     } else {
       map.set(key, {
@@ -1733,6 +1735,7 @@ export function buildAggregatedFasteners(
         inBeistellBgCount: coveringBg ? 1 : 0,
         inBeistellBgAnzahl: inBgQty,
         outsideBeistellBgAnzahl: outBgQty,
+        note,
         usages: [usage],
       });
     }

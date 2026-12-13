@@ -743,8 +743,8 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                   <option value="qty_asc">Gesamtmenge (aufsteigend)</option>
                   <option value="qty_bg_desc">Menge / BG (absteigend)</option>
                   <option value="qty_bg_asc">Menge / BG (aufsteigend)</option>
-                  <option value="partnumber_asc">Bauteilnummer (aufsteigend)</option>
-                  <option value="partnumber_desc">Bauteilnummer (absteigend)</option>
+                  <option value="partnumber_asc">Artikelnummer (aufsteigend)</option>
+                  <option value="partnumber_desc">Artikelnummer (absteigend)</option>
                 </select>
                 <strong style={{ fontSize: 12.5 }}>Format:</strong>
                 <select

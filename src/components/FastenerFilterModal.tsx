@@ -266,7 +266,7 @@ export const FastenerFilterModal: React.FC<FastenerFilterModalProps> = ({
                 <input
                   type="text"
                   className="text-input"
-                  placeholder="Bauteilnummer oder Bezeichnung suchen..."
+                  placeholder="Artikelnummer oder Bezeichnung suchen..."
                   value={extraSearch}
                   onChange={(e) => setExtraSearch(e.target.value)}
                 />

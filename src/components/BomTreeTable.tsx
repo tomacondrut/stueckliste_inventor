@@ -13,6 +13,7 @@ import type { BeistellteilConfig, BomItem } from '../types/bom';
 import type { FlattenedTreeRow } from '../utils/bomParser';
 import {
   formatQty,
+  getBeistellteilNote,
   getBuyerById,
   getCategoryById,
   getItemBuyerId,
@@ -32,6 +33,7 @@ interface BomTreeTableProps {
   onTogglePhantomPart: (bauteilnummer: string) => void;
   onAssignBuyer: (item: BomItem, buyerId: string | null) => void;
   onAssignCategory: (item: BomItem, categoryId: string | null) => void;
+  onUpdateItemNote: (item: BomItem, note: string) => void;
   extraHeaders: string[];
 }
 
@@ -45,6 +47,7 @@ interface BomRowProps {
   onTogglePhantomPart: (bauteilnummer: string) => void;
   onAssignBuyer: (item: BomItem, buyerId: string | null) => void;
   onAssignCategory: (item: BomItem, categoryId: string | null) => void;
+  onUpdateItemNote: (item: BomItem, note: string) => void;
   extraHeaders: string[];
 }
 
@@ -59,6 +62,7 @@ const BomRow = React.memo<BomRowProps>(
     onTogglePhantomPart,
     onAssignBuyer,
     onAssignCategory,
+    onUpdateItemNote,
     extraHeaders,
   }) => {
     const { item } = row;
@@ -69,6 +73,7 @@ const BomRow = React.memo<BomRowProps>(
     const assignedCategory = getCategoryById(beistellConfig, assignedCategoryId);
     const isPhantom =
       row.isBeistellteil && row.hasVisibleChildren && isItemPhantomAssembly(item, beistellConfig);
+    const noteValue = getBeistellteilNote(item, beistellConfig);
 
     const rowClasses = [
       item.depth === 1 ? 'row-depth-1' : '',
@@ -262,6 +267,16 @@ const BomRow = React.memo<BomRowProps>(
             </select>
           ) : null}
         </td>
+        <td>
+          <input
+            type="text"
+            className="note-inline-input"
+            style={{ minWidth: 90 }}
+            placeholder="Hinweis…"
+            value={noteValue}
+            onChange={(e) => onUpdateItemNote(item, e.target.value)}
+          />
+        </td>
       </tr>
     );
   }
@@ -279,21 +294,23 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
   onTogglePhantomPart,
   onAssignBuyer,
   onAssignCategory,
+  onUpdateItemNote,
   extraHeaders,
 }) => {
   const columns: ColumnDef[] = useMemo(
     () => [
-      { id: 'objekt', defaultWidth: 225, minWidth: 120 },
-      { id: 'bauteilnummer', defaultWidth: 125, minWidth: 90 },
-      { id: 'anzahl', defaultWidth: 74, minWidth: 60 },
-      { id: 'gesamt', defaultWidth: 80, minWidth: 64 },
-      { id: 'bez1', defaultWidth: 205, minWidth: 100 },
-      { id: 'bez2', defaultWidth: 185, minWidth: 100 },
-      { id: 'beschr', defaultWidth: 195, minWidth: 100 },
-      ...extraHeaders.map((h) => ({ id: `extra_${h}`, defaultWidth: 150, minWidth: 80 })),
-      { id: 'beistell', defaultWidth: 160, minWidth: 120 },
-      { id: 'buyer', defaultWidth: 165, minWidth: 110 },
-      { id: 'category', defaultWidth: 160, minWidth: 110 },
+      { id: 'objekt', defaultWidth: 185, minWidth: 100 },
+      { id: 'bauteilnummer', defaultWidth: 92, minWidth: 72 },
+      { id: 'anzahl', defaultWidth: 58, minWidth: 48 },
+      { id: 'gesamt', defaultWidth: 64, minWidth: 52 },
+      { id: 'bez1', defaultWidth: 175, minWidth: 90 },
+      { id: 'bez2', defaultWidth: 155, minWidth: 85 },
+      { id: 'beschr', defaultWidth: 165, minWidth: 85 },
+      ...extraHeaders.map((h) => ({ id: `extra_${h}`, defaultWidth: 130, minWidth: 75 })),
+      { id: 'beistell', defaultWidth: 140, minWidth: 105 },
+      { id: 'buyer', defaultWidth: 140, minWidth: 95 },
+      { id: 'category', defaultWidth: 135, minWidth: 95 },
+      { id: 'note', defaultWidth: 145, minWidth: 90 },
     ],
     [extraHeaders]
   );
@@ -333,16 +350,18 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
                 width={getWidth('objekt')}
                 onStartResize={startResize}
                 onResetColumn={resetColumn}
+                title="Objekt (Hierarchie)"
               >
-                Objekt (Hierarchie)
+                Objekt
               </ResizableTh>
               <ResizableTh
                 colId="bauteilnummer"
                 width={getWidth('bauteilnummer')}
                 onStartResize={startResize}
                 onResetColumn={resetColumn}
+                title="Artikelnummer"
               >
-                Bauteilnummer
+                Art.nr.
               </ResizableTh>
               <ResizableTh
                 colId="anzahl"
@@ -352,7 +371,7 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
                 className="num-col"
                 title="Menge je übergeordneter Baugruppe"
               >
-                Anzahl
+                Anz.
               </ResizableTh>
               <ResizableTh
                 colId="gesamt"
@@ -362,23 +381,25 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
                 className="num-col"
                 title="Gesamtmenge über alle Baugruppen-Ebenen"
               >
-                Gesamt
+                Ges.
               </ResizableTh>
               <ResizableTh
                 colId="bez1"
                 width={getWidth('bez1')}
                 onStartResize={startResize}
                 onResetColumn={resetColumn}
+                title="Bezeichnung 1"
               >
-                Bezeichnung 1
+                Bez. 1
               </ResizableTh>
               <ResizableTh
                 colId="bez2"
                 width={getWidth('bez2')}
                 onStartResize={startResize}
                 onResetColumn={resetColumn}
+                title="Bezeichnung 2 / Maße"
               >
-                Bezeichnung 2 / Maße
+                Bez. 2 / Maße
               </ResizableTh>
               <ResizableTh
                 colId="beschr"
@@ -413,8 +434,9 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
                 width={getWidth('buyer')}
                 onStartResize={startResize}
                 onResetColumn={resetColumn}
+                title="Einkäufer / Beschaffung"
               >
-                Einkäufer / Beschaffung
+                Einkäufer
               </ResizableTh>
               <ResizableTh
                 colId="category"
@@ -423,6 +445,14 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
                 onResetColumn={resetColumn}
               >
                 Kategorie
+              </ResizableTh>
+              <ResizableTh
+                colId="note"
+                width={getWidth('note')}
+                onStartResize={startResize}
+                onResetColumn={resetColumn}
+              >
+                Hinweis
               </ResizableTh>
             </tr>
           </thead>
@@ -441,6 +471,7 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
                 onTogglePhantomPart={onTogglePhantomPart}
                 onAssignBuyer={onAssignBuyer}
                 onAssignCategory={onAssignCategory}
+                onUpdateItemNote={onUpdateItemNote}
                 extraHeaders={extraHeaders}
               />
             ))}

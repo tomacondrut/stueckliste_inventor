@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-const COL_STORAGE_PREFIX = 'inventor_bom_colwidths_v1::';
+const COL_STORAGE_PREFIX = 'inventor_bom_colwidths_v2::';
 
 export interface ColumnDef {
   id: string;

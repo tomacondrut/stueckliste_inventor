@@ -155,7 +155,7 @@ export const ConfigManagerModal: React.FC<ConfigManagerModalProps> = ({
                   </div>
                   <div className="section-check-desc">
                     Gilt projektübergreifend für neue Excel-Dateien (Einkäufer, Kategorien,
-                    Bauteilnummer-Beistellteile, Artikel-Filter & Schraubenfilter).
+                    Artikelnummer-Beistellteile, Artikel-Filter & Schraubenfilter).
                   </div>
                 </div>
               </label>

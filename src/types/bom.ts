@@ -144,6 +144,7 @@ export interface AggregatedFastener {
   inBeistellBgCount: number;
   inBeistellBgAnzahl: number;
   outsideBeistellBgAnzahl: number;
+  note: string;
   usages: {
     item: BomItem;
     parentLabel: string;

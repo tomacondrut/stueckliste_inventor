@@ -288,7 +288,7 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
               value={scope}
               onChange={(e) => setScope(e.target.value as 'by_part' | 'by_position')}
             >
-              <option value="by_part">Nach Bauteilnummer (alle Vorkommen)</option>
+              <option value="by_part">Nach Artikelnummer (alle Vorkommen)</option>
               <option value="by_position">Nach Einzelposition (Objekt-Nr.)</option>
             </select>
 
