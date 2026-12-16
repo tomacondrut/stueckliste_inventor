@@ -357,13 +357,62 @@ export function reconstructBomFromSnapshot(snapshot: RevisionSnapshot): ParsedBo
   };
 }
 
+/**
+ * Compares two revision codes (numeric: 00 < 01 < 02 < 10; alphabetic: A < B < ... < Z < AA).
+ */
+export function compareRevisionCodes(aRaw: string, bRaw: string): number {
+  const a = aRaw.trim().replace(/^rev[-_\s]*/i, '');
+  const b = bRaw.trim().replace(/^rev[-_\s]*/i, '');
+  if (/^\d+$/.test(a) && /^\d+$/.test(b)) {
+    return parseInt(a, 10) - parseInt(b, 10);
+  }
+  const aUp = a.toUpperCase();
+  const bUp = b.toUpperCase();
+  if (/^[A-Z]+$/.test(aUp) && /^[A-Z]+$/.test(bUp)) {
+    if (aUp.length !== bUp.length) return aUp.length - bUp.length;
+    return aUp < bUp ? -1 : aUp > bUp ? 1 : 0;
+  }
+  return a.localeCompare(b, 'de', { numeric: true, sensitivity: 'base' });
+}
+
+/**
+ * Finds the next-lower revision entry ("letztniedrigere Revision") in `history` relative to `currentRevision`.
+ * Falls back to the latest history entry if no strictly lower revision exists (e.g. on Erstausgabe Rev00).
+ */
+export function findNextLowerRevisionEntry(
+  history: RevisionEntry[],
+  currentRevision: string
+): RevisionEntry | null {
+  if (history.length === 0) return null;
+  const trimmedCurrent = currentRevision.trim();
+  if (!trimmedCurrent) {
+    return history[history.length - 1] ?? null;
+  }
+
+  let bestLower: RevisionEntry | null = null;
+  for (const entry of history) {
+    if (compareRevisionCodes(entry.revision, trimmedCurrent) < 0) {
+      if (
+        !bestLower ||
+        compareRevisionCodes(entry.revision, bestLower.revision) >= 0
+      ) {
+        bestLower = entry;
+      }
+    }
+  }
+  if (bestLower) return bestLower;
+
+  // Fallback when no strictly lower entry exists (e.g. Rev00): prefer the latest history entry
+  return history[history.length - 1] ?? null;
+}
+
 export function getActiveBaselineEntry(revisionState: RevisionState): RevisionEntry | null {
   if (!revisionState.released || revisionState.history.length === 0) return null;
   if (revisionState.compareBaselineId) {
     const found = revisionState.history.find((h) => h.id === revisionState.compareBaselineId);
     if (found) return found;
   }
-  return revisionState.history[revisionState.history.length - 1] ?? null;
+  return findNextLowerRevisionEntry(revisionState.history, revisionState.currentRevision);
 }
 
 // --- Token-level LCS diff for precise red substring highlighting ---
@@ -898,63 +947,134 @@ export interface RevisionChangeSummary {
   items: RevisionChangeSummaryItem[];
 }
 
+export interface BaselineSummaryRow {
+  objekt: string;
+  bauteilnummer: string;
+  bezeichnung1: string;
+  fields: Record<string, string>;
+}
+
 /**
- * Computes a live summary of all changes between the active comparison baseline and current working state.
+ * Fast O(N) extraction of comparable item fields using Set/Map lookups and a single top-down walk
+ * (avoids repeated O(depth) ancestor walks and O(M) array scans per item).
  */
-export function computeLiveRevisionSummary(
+function buildBomSummaryMapFast(
+  bom: ParsedBom,
+  cfg: BeistellteilConfig,
+  includeDoc: boolean
+): Map<string, BaselineSummaryRow> {
+  const suppliedPartSet = new Set(cfg.suppliedPartNumbers);
+  const suppliedPosSet = new Set(cfg.suppliedPositions);
+  const excludedPosSet = new Set(cfg.excludedPositions);
+  const phantomPartSet = new Set(cfg.phantomPartNumbers);
+  const buyerNameById = new Map<string, string>();
+  for (const b of cfg.buyers) buyerNameById.set(b.id, b.name);
+  const catNameById = new Map<string, string>();
+  for (const c of cfg.categories) catNameById.set(c.id, c.name);
+  const allowDouble = Boolean(cfg.allowDoubleCounting);
+
+  const map = new Map<string, BaselineSummaryRow>();
+
+  const walk = (id: string, coveredBySealedBeistell: boolean) => {
+    const it = bom.byId[id];
+    if (!it) return;
+
+    const isActive = it.removalStatus !== 'strikethrough';
+    const visibleByDoc = includeDoc || !it.isDoc;
+
+    let sealsChildren = coveredBySealedBeistell;
+
+    if (isActive && visibleByDoc) {
+      const directlyMarked =
+        it.totalAnzahl > 0 &&
+        !excludedPosSet.has(it.id) &&
+        (suppliedPosSet.has(it.id) ||
+          (it.bauteilnummer.length > 0 && suppliedPartSet.has(it.bauteilnummer)));
+
+      const isB = directlyMarked && (allowDouble || !coveredBySealedBeistell);
+      const isPhantom =
+        isB && it.bauteilnummer.length > 0 && phantomPartSet.has(it.bauteilnummer);
+
+      let buyer = '';
+      let cat = '';
+      let note = '';
+      if (isB) {
+        const bId =
+          cfg.buyerAssignments[it.id] ||
+          (it.bauteilnummer ? cfg.buyerAssignments[it.bauteilnummer] : '') ||
+          '';
+        buyer = bId ? buyerNameById.get(bId) ?? '' : '';
+        const cId =
+          cfg.categoryAssignments[it.id] ||
+          (it.bauteilnummer ? cfg.categoryAssignments[it.bauteilnummer] : '') ||
+          '';
+        cat = cId ? catNameById.get(cId) ?? '' : '';
+        note =
+          cfg.notes[it.id] || (it.bauteilnummer ? cfg.notes[it.bauteilnummer] : '') || '';
+      }
+
+      map.set(it.id, {
+        objekt: it.objekt,
+        bauteilnummer: it.bauteilnummer,
+        bezeichnung1: it.bezeichnung1,
+        fields: {
+          Bauteilnummer: it.bauteilnummer,
+          Anzahl: String(it.anzahl),
+          Gesamtmenge: String(it.totalAnzahl),
+          'Bezeichnung 1': it.bezeichnung1,
+          'Bezeichnung 2': it.bezeichnung2,
+          Beschreibung: it.beschreibung,
+          Beistellteil: isPhantom ? 'Phantom-BG' : isB ? 'Ja' : 'Nein',
+          Einkäufer: buyer,
+          Kategorie: cat,
+          Hinweis: note,
+        },
+      });
+
+      if (!allowDouble && isB && !isPhantom) {
+        sealsChildren = true;
+      }
+    }
+
+    for (const cid of it.childrenIds) {
+      walk(cid, sealsChildren);
+    }
+  };
+
+  for (const rid of bom.rootIds) {
+    walk(rid, false);
+  }
+
+  return map;
+}
+
+/**
+ * Reconstructs & caches the baseline summary map ONCE per baseline snapshot
+ * (so live UI edits never pay the cost of `reconstructBomFromSnapshot` on every click!).
+ */
+export function buildBaselineSummaryMap(
+  baselineSnapshot: RevisionSnapshot | null
+): Map<string, BaselineSummaryRow> | null {
+  if (!baselineSnapshot) return null;
+  const baseBom = reconstructBomFromSnapshot(baselineSnapshot);
+  const baseCfg = normalizeBeistellConfig(baselineSnapshot.beistellConfig);
+  return buildBomSummaryMapFast(baseBom, baseCfg, baselineSnapshot.includeDoc);
+}
+
+/**
+ * Computes a live revision summary using a pre-memoized baseline map (runs in ~1 ms).
+ */
+export function computeLiveRevisionSummaryFromMap(
   currentBom: ParsedBom,
   currentIncludeDoc: boolean,
   currentBeistellConfig: BeistellteilConfig,
-  baselineSnapshot: RevisionSnapshot | null
+  baseMap: Map<string, BaselineSummaryRow> | null
 ): RevisionChangeSummary {
-  if (!baselineSnapshot) {
+  if (!baseMap) {
     return { totalChanged: 0, addedCount: 0, modifiedCount: 0, removedCount: 0, items: [] };
   }
 
-  const baseBom = reconstructBomFromSnapshot(baselineSnapshot);
-  const baseCfg = normalizeBeistellConfig(baselineSnapshot.beistellConfig);
-  const baseIncludeDoc = baselineSnapshot.includeDoc;
-
-  const describeItem = (
-    item: BomItem,
-    bom: ParsedBom,
-    cfg: BeistellteilConfig,
-    incDoc: boolean
-  ) => {
-    const isB = isEffectiveBeistellteil(item, bom, cfg, incDoc);
-    const isPhantom = isB && isItemPhantomAssembly(item, cfg);
-    const buyer = isB ? getBuyerById(cfg, getItemBuyerId(item, cfg))?.name ?? '' : '';
-    const cat = isB ? getCategoryById(cfg, getItemCategoryId(item, cfg))?.name ?? '' : '';
-    const note = isB ? getBeistellteilNote(item, cfg) : '';
-    return {
-      Bauteilnummer: item.bauteilnummer,
-      Anzahl: String(item.anzahl),
-      Gesamtmenge: String(item.totalAnzahl),
-      'Bezeichnung 1': item.bezeichnung1,
-      'Bezeichnung 2': item.bezeichnung2,
-      Beschreibung: item.beschreibung,
-      Beistellteil: isPhantom ? 'Phantom-BG' : isB ? 'Ja' : 'Nein',
-      Einkäufer: buyer,
-      Kategorie: cat,
-      Hinweis: note,
-    };
-  };
-
-  const baseMap = new Map<string, { item: BomItem; fields: Record<string, string> }>();
-  for (const it of baseBom.items) {
-    if (!baseIncludeDoc && it.isDoc) continue;
-    baseMap.set(it.id, { item: it, fields: describeItem(it, baseBom, baseCfg, baseIncludeDoc) });
-  }
-
-  const currMap = new Map<string, { item: BomItem; fields: Record<string, string> }>();
-  for (const it of currentBom.items) {
-    if (it.removalStatus === 'strikethrough') continue;
-    if (!currentIncludeDoc && it.isDoc) continue;
-    currMap.set(it.id, {
-      item: it,
-      fields: describeItem(it, currentBom, currentBeistellConfig, currentIncludeDoc),
-    });
-  }
+  const currMap = buildBomSummaryMapFast(currentBom, currentBeistellConfig, currentIncludeDoc);
 
   const summaryItems: RevisionChangeSummaryItem[] = [];
   let addedCount = 0;
@@ -967,9 +1087,9 @@ export function computeLiveRevisionSummary(
       addedCount++;
       summaryItems.push({
         id,
-        objekt: curr.item.objekt,
-        bauteilnummer: curr.item.bauteilnummer,
-        bezeichnung1: curr.item.bezeichnung1,
+        objekt: curr.objekt,
+        bauteilnummer: curr.bauteilnummer,
+        bezeichnung1: curr.bezeichnung1,
         type: 'added',
         changedFields: [],
       });
@@ -986,9 +1106,9 @@ export function computeLiveRevisionSummary(
         modifiedCount++;
         summaryItems.push({
           id,
-          objekt: curr.item.objekt,
-          bauteilnummer: curr.item.bauteilnummer,
-          bezeichnung1: curr.item.bezeichnung1,
+          objekt: curr.objekt,
+          bauteilnummer: curr.bauteilnummer,
+          bezeichnung1: curr.bezeichnung1,
           type: 'modified',
           changedFields,
         });
@@ -1001,9 +1121,9 @@ export function computeLiveRevisionSummary(
       removedCount++;
       summaryItems.push({
         id,
-        objekt: base.item.objekt,
-        bauteilnummer: base.item.bauteilnummer,
-        bezeichnung1: base.item.bezeichnung1,
+        objekt: base.objekt,
+        bauteilnummer: base.bauteilnummer,
+        bezeichnung1: base.bezeichnung1,
         type: 'removed',
         changedFields: [],
       });
@@ -1017,4 +1137,25 @@ export function computeLiveRevisionSummary(
     removedCount,
     items: summaryItems,
   };
+}
+
+/**
+ * Computes a live summary of all changes between the active comparison baseline and current working state.
+ */
+export function computeLiveRevisionSummary(
+  currentBom: ParsedBom,
+  currentIncludeDoc: boolean,
+  currentBeistellConfig: BeistellteilConfig,
+  baselineSnapshot: RevisionSnapshot | null
+): RevisionChangeSummary {
+  if (!baselineSnapshot) {
+    return { totalChanged: 0, addedCount: 0, modifiedCount: 0, removedCount: 0, items: [] };
+  }
+  const baseMap = buildBaselineSummaryMap(baselineSnapshot);
+  return computeLiveRevisionSummaryFromMap(
+    currentBom,
+    currentIncludeDoc,
+    currentBeistellConfig,
+    baseMap
+  );
 }

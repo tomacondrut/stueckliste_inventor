@@ -83,9 +83,12 @@ import {
   type PersistedProjectState,
 } from './utils/storage';
 import {
+  buildBaselineSummaryMap,
   computeLiveRevisionSummary,
+  computeLiveRevisionSummaryFromMap,
   createInitialRevisionState,
   createRevisionSnapshot,
+  findNextLowerRevisionEntry,
   formatRevisionDisplay,
   getActiveBaselineEntry,
   getNextRevisionCode,
@@ -211,11 +214,20 @@ export function App() {
 
   const deferredQuickSearch = useDeferredValue(quickSearch);
   const deferredExpandedIds = useDeferredValue(expandedIds);
+  const deferredBeistellConfig = useDeferredValue(beistellConfig);
+  const beistellConfigRef = useRef(beistellConfig);
+  beistellConfigRef.current = beistellConfig;
 
   // Derive active revision baseline & effective BOM (applying non-destructive Edit-Mode edits + 2-stage removal)
   const activeRevisionBaseline = useMemo(
     () => getActiveBaselineEntry(revisionState),
     [revisionState]
+  );
+
+  // Memoize reconstructed baseline summary map ONCE per baseline snapshot (eliminates 1.700-row reconstruction on clicks!)
+  const baselineSummaryMap = useMemo(
+    () => buildBaselineSummaryMap(activeRevisionBaseline?.snapshot ?? null),
+    [activeRevisionBaseline]
   );
 
   const baselineActiveItemIds = useMemo(
@@ -227,6 +239,8 @@ export function App() {
     () => (rawBom ? applyBomEdits(rawBom, bomEdits, baselineActiveItemIds) : null),
     [rawBom, bomEdits, baselineActiveItemIds]
   );
+
+  const deferredBom = useDeferredValue(bom);
 
   const removedItemsOverview = useMemo(
     () => (rawBom ? getRemovedItemsOverview(rawBom, bomEdits, baselineActiveItemIds) : []),
@@ -422,17 +436,46 @@ export function App() {
     [configScope]
   );
 
-  // Auto-persist project settings to localStorage (per file AND globally when global scope is active)
+  // Debounced auto-persist to localStorage (prevents multi-MB synchronous JSON.stringify blocking every click)
+  // + immediate flush on page unload so zero edits are ever lost.
+  const latestPersistRef = useRef<{ snapshot: PersistedProjectState; scope: ConfigScope } | null>(
+    null
+  );
+
   useEffect(() => {
     const snapshot = buildCurrentPersistedState();
     if (!snapshot) return;
+    latestPersistRef.current = { snapshot, scope: configScope };
     savePreferredScope(configScope);
-    if (configScope === 'global') {
-      saveGlobalProjectState(snapshot);
-    } else {
-      saveProjectState(snapshot);
-    }
+
+    const timer = window.setTimeout(() => {
+      const pending = latestPersistRef.current;
+      if (!pending) return;
+      latestPersistRef.current = null;
+      if (pending.scope === 'global') {
+        saveGlobalProjectState(pending.snapshot);
+      } else {
+        saveProjectState(pending.snapshot);
+      }
+    }, 700);
+
+    return () => window.clearTimeout(timer);
   }, [buildCurrentPersistedState, configScope]);
+
+  useEffect(() => {
+    const flushBeforeUnload = () => {
+      const pending = latestPersistRef.current;
+      if (!pending) return;
+      latestPersistRef.current = null;
+      if (pending.scope === 'global') {
+        saveGlobalProjectState(pending.snapshot);
+      } else {
+        saveProjectState(pending.snapshot);
+      }
+    };
+    window.addEventListener('beforeunload', flushBeforeUnload);
+    return () => window.removeEventListener('beforeunload', flushBeforeUnload);
+  }, []);
 
   // Write current configuration to linked disk file handle(s)
   const syncToLinkedHandles = useCallback(
@@ -499,20 +542,35 @@ export function App() {
     [buildCurrentPersistedState]
   );
 
-  // Debounced Auto-Sync whenever settings change
+  // Debounced Auto-Sync whenever settings change:
+  // - Lightweight JSON config syncs after 800 ms
+  // - Heavy Excel .xlsx re-zipping waits 2.6 s so rapid clicking never freezes the main thread!
   useEffect(() => {
     if (!bom || !autoSyncEnabled) return;
-    if (!linkedJsonHandleRef.current && !linkedExcelHandleRef.current) return;
+    const hasJson = Boolean(linkedJsonHandleRef.current);
+    const hasExcel = Boolean(linkedExcelHandleRef.current);
+    if (!hasJson && !hasExcel) return;
     if (skipNextAutoSyncRef.current) {
       skipNextAutoSyncRef.current = false;
       return;
     }
 
-    const timer = window.setTimeout(() => {
-      void syncToLinkedHandles({ json: true, excel: true });
-    }, 650);
+    const jsonTimer = hasJson
+      ? window.setTimeout(() => {
+          void syncToLinkedHandles({ json: true, excel: false });
+        }, 800)
+      : null;
 
-    return () => window.clearTimeout(timer);
+    const excelTimer = hasExcel
+      ? window.setTimeout(() => {
+          void syncToLinkedHandles({ json: false, excel: true });
+        }, 2600)
+      : null;
+
+    return () => {
+      if (jsonTimer !== null) window.clearTimeout(jsonTimer);
+      if (excelTimer !== null) window.clearTimeout(excelTimer);
+    };
   }, [
     bom,
     autoSyncEnabled,
@@ -896,11 +954,24 @@ export function App() {
     autoExpandForSearch,
   ]);
 
-  // Beistellteile derived views
+  // Beistellteile derived views (use live config on active tab, deferred off-tab so clicks stay < 15 ms)
+  const aggBeistellSourceConfig =
+    activeTab === 'beistell_aggregated' || pdfModalPreset !== null
+      ? beistellConfig
+      : deferredBeistellConfig;
+  const aggBeistellSourceBom =
+    activeTab === 'beistell_aggregated' || pdfModalPreset !== null ? bom : deferredBom;
+
   const allAggregatedBeistellteile = useMemo(() => {
-    if (!bom) return [];
-    return buildAggregatedBeistellteile(bom, beistellConfig, includeDoc, sortMode, null);
-  }, [bom, beistellConfig, includeDoc, sortMode]);
+    if (!aggBeistellSourceBom) return [];
+    return buildAggregatedBeistellteile(
+      aggBeistellSourceBom,
+      aggBeistellSourceConfig,
+      includeDoc,
+      sortMode,
+      null
+    );
+  }, [aggBeistellSourceBom, aggBeistellSourceConfig, includeDoc, sortMode]);
 
   const activeBuyerFilterArray = useMemo(
     () => (activeBuyerFilter ? [activeBuyerFilter] : null),
@@ -913,29 +984,41 @@ export function App() {
   );
 
   const aggregatedBeistellteile = useMemo(() => {
-    if (!bom) return [];
+    if (!aggBeistellSourceBom) return [];
+    // Reuse allAggregatedBeistellteile directly when no buyer/category filter is active (avoids duplicate full scan!)
+    if (!activeBuyerFilterArray && !activeCategoryFilterArray) {
+      return allAggregatedBeistellteile;
+    }
     return buildAggregatedBeistellteile(
-      bom,
-      beistellConfig,
+      aggBeistellSourceBom,
+      aggBeistellSourceConfig,
       includeDoc,
       sortMode,
       activeBuyerFilterArray,
       activeCategoryFilterArray
     );
   }, [
-    bom,
-    beistellConfig,
+    aggBeistellSourceBom,
+    aggBeistellSourceConfig,
     includeDoc,
     sortMode,
     activeBuyerFilterArray,
     activeCategoryFilterArray,
+    allAggregatedBeistellteile,
   ]);
 
+  const byAssemblySourceConfig =
+    activeTab === 'beistell_by_assembly' || pdfModalPreset !== null
+      ? beistellConfig
+      : deferredBeistellConfig;
+  const byAssemblySourceBom =
+    activeTab === 'beistell_by_assembly' || pdfModalPreset !== null ? bom : deferredBom;
+
   const byAssemblyBeistellteile = useMemo(() => {
-    if (!bom) return [];
+    if (!byAssemblySourceBom) return [];
     return buildBeistellteileByAssembly(
-      bom,
-      beistellConfig,
+      byAssemblySourceBom,
+      byAssemblySourceConfig,
       includeDoc,
       sortMode,
       byAssemblySummaryLevel,
@@ -943,8 +1026,8 @@ export function App() {
       activeCategoryFilterArray
     );
   }, [
-    bom,
-    beistellConfig,
+    byAssemblySourceBom,
+    byAssemblySourceConfig,
     includeDoc,
     sortMode,
     byAssemblySummaryLevel,
@@ -952,10 +1035,11 @@ export function App() {
     activeCategoryFilterArray,
   ]);
 
+  // Only compute Lieferabstimmung groups when the Export modal is actually open!
   const lieferabstimmungGroups = useMemo(() => {
-    if (!bom) return [];
+    if (!bom || !pdfModalPreset) return [];
     return buildLieferabstimmungGroups(bom, beistellConfig, includeDoc, sortMode, false, null, null);
-  }, [bom, beistellConfig, includeDoc, sortMode]);
+  }, [bom, beistellConfig, includeDoc, sortMode, pdfModalPreset]);
 
   const lieferabstimmungPartsCount = useMemo(
     () => lieferabstimmungGroups.reduce((s, g) => s + g.uniquePartsCount, 0),
@@ -982,10 +1066,23 @@ export function App() {
     return counts;
   }, [allAggregatedBeistellteile]);
 
+  const fastenersSourceConfig =
+    activeTab === 'fasteners' || pdfModalPreset !== null
+      ? beistellConfig
+      : deferredBeistellConfig;
+  const fastenersSourceBom =
+    activeTab === 'fasteners' || pdfModalPreset !== null ? bom : deferredBom;
+
   const aggregatedFasteners = useMemo(() => {
-    if (!bom) return [];
-    return buildAggregatedFasteners(bom, fastenerConfig, beistellConfig, includeDoc, sortMode);
-  }, [bom, fastenerConfig, beistellConfig, includeDoc, sortMode]);
+    if (!fastenersSourceBom) return [];
+    return buildAggregatedFasteners(
+      fastenersSourceBom,
+      fastenerConfig,
+      fastenersSourceConfig,
+      includeDoc,
+      sortMode
+    );
+  }, [fastenersSourceBom, fastenerConfig, fastenersSourceConfig, includeDoc, sortMode]);
 
   // Apply Schnellsuche across Beistellteile & Befestigungsmaterial tabs as well
   const quickSearchTokens = useMemo(() => {
@@ -1150,15 +1247,19 @@ export function App() {
 
   const handleToggleBeistellFromTable = useCallback(
     (item: BomItem) => {
-      const currentlySelected = isItemBeistellteil(item, beistellConfig);
+      const currentlySelected = isItemBeistellteil(item, beistellConfigRef.current);
       if (beistellAssignScope === 'part' && item.bauteilnummer) {
         setPartBeistellteil(item.bauteilnummer, !currentlySelected);
       } else {
         setPositionBeistellteil(item, !currentlySelected);
       }
     },
-    [beistellConfig, beistellAssignScope, setPartBeistellteil, setPositionBeistellteil]
+    [beistellAssignScope, setPartBeistellteil, setPositionBeistellteil]
   );
+
+  const handleRequestAppendChild = useCallback((parentItem: BomItem) => {
+    setAddPositionDialog({ open: true, parentItem });
+  }, []);
 
   const handleBatchSetParts = useCallback(
     (
@@ -1556,17 +1657,20 @@ export function App() {
     });
   }, []);
 
+  const revSummaryBom = showRevisionModal ? bom : deferredBom;
+  const revSummaryConfig = showRevisionModal ? beistellConfig : deferredBeistellConfig;
+
   const liveRevisionSummary = useMemo(() => {
-    if (!bom || !activeRevisionBaseline) {
+    if (!revSummaryBom || !baselineSummaryMap) {
       return { totalChanged: 0, addedCount: 0, modifiedCount: 0, removedCount: 0, items: [] };
     }
-    return computeLiveRevisionSummary(
-      bom,
+    return computeLiveRevisionSummaryFromMap(
+      revSummaryBom,
       includeDoc,
-      beistellConfig,
-      activeRevisionBaseline.snapshot
+      revSummaryConfig,
+      baselineSummaryMap
     );
-  }, [bom, includeDoc, beistellConfig, activeRevisionBaseline]);
+  }, [revSummaryBom, includeDoc, revSummaryConfig, baselineSummaryMap]);
 
   const handleChangeRevisionScheme = useCallback((scheme: RevisionScheme) => {
     setRevisionState((prev) => ({ ...prev, scheme }));
@@ -1644,7 +1748,7 @@ export function App() {
 
         if (!currentRevAlreadyInHistory && prev.currentRevision.trim()) {
           // Workflow B: user previously bumped e.g. 00 -> 01, then edited, now bumps 01 -> 02.
-          // Freeze current edited state as the completed revision (01) and compare future 02 edits against it.
+          // Freeze current edited state as the completed revision (01) and default comparison baseline to the next-lower revision (01).
           const frozenCurrent: RevisionEntry = {
             id: `rev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             revision: prev.currentRevision.trim(),
@@ -1652,18 +1756,20 @@ export function App() {
             note: note.trim(),
             snapshot: currentSnapshot,
           };
+          const nextHistory = [...prev.history, frozenCurrent];
+          const nextBaseline = findNextLowerRevisionEntry(nextHistory, nextRev) ?? frozenCurrent;
           return {
             ...prev,
             currentRevision: nextRev,
-            compareBaselineId: frozenCurrent.id,
-            history: [...prev.history, frozenCurrent],
+            compareBaselineId: nextBaseline.id,
+            history: nextHistory,
             lieferNumbering: updatedLieferNumbering,
           };
         }
 
         if (hasChangesSinceLatest) {
           // Workflow A: user edited first while on Rev00, then clicks bump -> Rev01.
-          // Record Rev01 snapshot in history, but keep compareBaselineId on Rev00 so exporting Rev01 highlights these changes!
+          // Record Rev01 snapshot in history, and set compareBaselineId to the next-lower revision (Rev00) so exporting Rev01 highlights these changes!
           const newEntry: RevisionEntry = {
             id: `rev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             revision: nextRev,
@@ -1671,20 +1777,24 @@ export function App() {
             note: note.trim(),
             snapshot: currentSnapshot,
           };
+          const nextHistory = [...prev.history, newEntry];
+          const nextBaseline =
+            findNextLowerRevisionEntry(nextHistory, nextRev) ?? latestEntry ?? newEntry;
           return {
             ...prev,
             currentRevision: nextRev,
-            compareBaselineId: latestEntry ? latestEntry.id : newEntry.id,
-            history: [...prev.history, newEntry],
+            compareBaselineId: nextBaseline.id,
+            history: nextHistory,
             lieferNumbering: updatedLieferNumbering,
           };
         }
 
-        // No changes yet since latest entry: advance label to nextRev and compare upcoming edits against latestEntry.
+        // No changes yet since latest entry: advance label to nextRev and compare upcoming edits against the next-lower revision.
+        const nextBaseline = findNextLowerRevisionEntry(prev.history, nextRev) ?? latestEntry;
         return {
           ...prev,
           currentRevision: nextRev,
-          compareBaselineId: latestEntry ? latestEntry.id : prev.compareBaselineId,
+          compareBaselineId: nextBaseline ? nextBaseline.id : prev.compareBaselineId,
           lieferNumbering: updatedLieferNumbering,
         };
       });
@@ -1695,10 +1805,14 @@ export function App() {
   const handleManualOverrideRevision = useCallback((manualRev: string) => {
     const clean = manualRev.trim();
     if (!clean) return;
-    setRevisionState((prev) => ({
-      ...prev,
-      currentRevision: clean,
-    }));
+    setRevisionState((prev) => {
+      const lowerBaseline = findNextLowerRevisionEntry(prev.history, clean);
+      return {
+        ...prev,
+        currentRevision: clean,
+        compareBaselineId: lowerBaseline ? lowerBaseline.id : prev.compareBaselineId,
+      };
+    });
   }, []);
 
   const handleSelectCompareBaseline = useCallback((entryId: string) => {
@@ -2382,9 +2496,7 @@ export function App() {
                 editMode={editMode}
                 onChangeItemQuantity={handleChangeItemQuantity}
                 onResetItemQuantity={handleResetItemQuantity}
-                onRequestAppendChild={(parentItem) =>
-                  setAddPositionDialog({ open: true, parentItem })
-                }
+                onRequestAppendChild={handleRequestAppendChild}
                 onRemoveItem={handleRemoveItem}
                 onRestoreItem={handleRestoreItem}
               />

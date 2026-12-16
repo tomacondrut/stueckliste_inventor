@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { RevisionScheme, RevisionState } from '../types/bom';
 import {
+  findNextLowerRevisionEntry,
   formatRevisionDisplay,
   getDefaultInitialRevision,
   getNextRevisionCode,
@@ -62,13 +63,17 @@ export const RevisionModal: React.FC<RevisionModalProps> = ({
     }
   };
 
-  const baselineEntry = revisionState.history.find(
-    (h) => h.id === revisionState.compareBaselineId
+  const defaultLowerEntry = findNextLowerRevisionEntry(
+    revisionState.history,
+    revisionState.currentRevision
   );
+  const baselineEntry =
+    revisionState.history.find((h) => h.id === revisionState.compareBaselineId) ??
+    defaultLowerEntry;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-panel" style={{ maxWidth: 880 }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-panel" style={{ maxWidth: 980 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
             <h3>
@@ -339,7 +344,7 @@ export const RevisionModal: React.FC<RevisionModalProps> = ({
                   <select
                     className="select-input"
                     style={{ fontSize: 12.5, padding: '4px 8px' }}
-                    value={revisionState.compareBaselineId || ''}
+                    value={baselineEntry?.id || ''}
                     onChange={(e) => onSelectCompareBaseline(e.target.value)}
                   >
                     {revisionState.history.map((h) => (
@@ -347,6 +352,9 @@ export const RevisionModal: React.FC<RevisionModalProps> = ({
                         {formatRevisionDisplay(h.revision)} –{' '}
                         {new Date(h.createdAt).toLocaleString('de-DE')}
                         {h.note ? ` (${h.note})` : ''}
+                        {defaultLowerEntry && h.id === defaultLowerEntry.id
+                          ? ' [Standard: letztniedrigere Rev.]'
+                          : ''}
                       </option>
                     ))}
                   </select>
@@ -382,29 +390,50 @@ export const RevisionModal: React.FC<RevisionModalProps> = ({
                 ) : (
                   <div
                     style={{
-                      maxHeight: 200,
+                      maxHeight: 260,
                       overflowY: 'auto',
+                      overflowX: 'auto',
                       border: '1px solid var(--border)',
                       borderRadius: 8,
                     }}
                   >
-                    <table className="bom-table" style={{ tableLayout: 'auto' }}>
+                    <table
+                      className="bom-table"
+                      style={{ tableLayout: 'fixed', width: '100%', minWidth: 740 }}
+                    >
+                      <colgroup>
+                        <col style={{ width: 88 }} />
+                        <col style={{ width: 108 }} />
+                        <col style={{ width: 96 }} />
+                        <col style={{ width: 215 }} />
+                        <col />
+                      </colgroup>
                       <thead>
                         <tr>
-                          <th style={{ width: 78 }}>Status</th>
-                          <th style={{ width: 90 }}>Objekt</th>
-                          <th style={{ width: 105 }}>Bauteilnr.</th>
-                          <th>Bezeichnung & geänderte Felder</th>
+                          <th style={{ whiteSpace: 'nowrap' }}>Status</th>
+                          <th style={{ whiteSpace: 'nowrap' }}>Objekt</th>
+                          <th style={{ whiteSpace: 'nowrap' }}>Art.nr.</th>
+                          <th>Bezeichnung</th>
+                          <th>Geänderte Felder</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {changeSummary.items.slice(0, 80).map((it) => (
+                        {changeSummary.items.slice(0, 100).map((it) => (
                           <tr key={`${it.type}_${it.id}`} style={{ background: '#fef9c3' }}>
-                            <td>
+                            <td style={{ whiteSpace: 'nowrap', verticalAlign: 'top' }}>
                               <span
                                 style={{
-                                  fontSize: 11,
+                                  display: 'inline-block',
+                                  fontSize: 10.5,
                                   fontWeight: 700,
+                                  padding: '1px 6px',
+                                  borderRadius: 4,
+                                  background:
+                                    it.type === 'added'
+                                      ? '#dcfce7'
+                                      : it.type === 'removed'
+                                        ? '#fee2e2'
+                                        : '#ffedd5',
                                   color:
                                     it.type === 'added'
                                       ? '#15803d'
@@ -420,14 +449,55 @@ export const RevisionModal: React.FC<RevisionModalProps> = ({
                                     : 'GEÄNDERT'}
                               </span>
                             </td>
-                            <td className="mono">{it.objekt}</td>
-                            <td className="mono">{it.bauteilnummer || '—'}</td>
-                            <td style={{ fontSize: 12 }}>
-                              <strong>{it.bezeichnung1 || '—'}</strong>
-                              {it.changedFields.length > 0 && (
-                                <div style={{ marginTop: 2, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                            <td
+                              className="mono"
+                              style={{
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                verticalAlign: 'top',
+                                fontSize: 12,
+                              }}
+                              title={it.objekt}
+                            >
+                              {it.objekt}
+                            </td>
+                            <td
+                              className="mono"
+                              style={{
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                verticalAlign: 'top',
+                                fontSize: 12,
+                              }}
+                              title={it.bauteilnummer || ''}
+                            >
+                              {it.bauteilnummer || '—'}
+                            </td>
+                            <td
+                              style={{
+                                fontSize: 12,
+                                fontWeight: 600,
+                                verticalAlign: 'top',
+                                whiteSpace: 'normal',
+                                overflowWrap: 'anywhere',
+                              }}
+                            >
+                              {it.bezeichnung1 || '—'}
+                            </td>
+                            <td
+                              style={{
+                                fontSize: 11.5,
+                                verticalAlign: 'top',
+                                whiteSpace: 'normal',
+                                overflowWrap: 'anywhere',
+                              }}
+                            >
+                              {it.changedFields.length > 0 ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                                   {it.changedFields.map((cf) => (
-                                    <span key={cf.field} style={{ fontSize: 11.5 }}>
+                                    <div key={cf.field} style={{ lineHeight: 1.35 }}>
                                       <strong>{cf.field}:</strong>{' '}
                                       <span style={{ textDecoration: 'line-through', color: '#64748b' }}>
                                         {cf.oldVal || '∅'}
@@ -436,15 +506,35 @@ export const RevisionModal: React.FC<RevisionModalProps> = ({
                                       <span style={{ color: '#dc2626', fontWeight: 700 }}>
                                         {cf.newVal || '∅'}
                                       </span>
-                                    </span>
+                                    </div>
                                   ))}
                                 </div>
+                              ) : (
+                                <span style={{ color: '#64748b', fontStyle: 'italic' }}>
+                                  {it.type === 'added'
+                                    ? 'Neue Position seit Vergleichsstand'
+                                    : 'Position seit Vergleichsstand entfernt'}
+                                </span>
                               )}
                             </td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
+                    {changeSummary.items.length > 100 && (
+                      <div
+                        style={{
+                          padding: '6px 10px',
+                          fontSize: 11.5,
+                          color: 'var(--ink-muted)',
+                          background: 'var(--bg-subtle)',
+                          borderTop: '1px solid var(--border)',
+                        }}
+                      >
+                        + {changeSummary.items.length - 100} weitere Änderungen (alle werden in PDF &
+                        Excel markiert)
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

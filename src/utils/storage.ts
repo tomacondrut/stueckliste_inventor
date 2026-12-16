@@ -10,7 +10,7 @@ import type {
   RevisionState,
   SavedFilter,
 } from '../types/bom';
-import { cleanBaseExportName } from './revisionDiff';
+import { cleanBaseExportName, formatRevisionDisplay, getActiveBaselineEntry } from './revisionDiff';
 
 export interface PersistedProjectState {
   version: 1;
@@ -134,16 +134,16 @@ export function getNormalizedProjectStorageKey(fileName: string): string {
 
 export function loadProjectState(fileName: string): PersistedProjectState | null {
   try {
-    const exactRaw = localStorage.getItem(getStorageKey(fileName));
-    if (exactRaw) {
-      const parsed = JSON.parse(exactRaw) as PersistedProjectState;
+    const normRaw = localStorage.getItem(getNormalizedProjectStorageKey(fileName));
+    if (normRaw) {
+      const parsed = JSON.parse(normRaw) as PersistedProjectState;
       if (parsed && parsed.version === 1) {
         return { ...parsed, scope: parsed.scope ?? 'current_file' };
       }
     }
-    const normRaw = localStorage.getItem(getNormalizedProjectStorageKey(fileName));
-    if (normRaw) {
-      const parsed = JSON.parse(normRaw) as PersistedProjectState;
+    const exactRaw = localStorage.getItem(getStorageKey(fileName));
+    if (exactRaw) {
+      const parsed = JSON.parse(exactRaw) as PersistedProjectState;
       if (parsed && parsed.version === 1) {
         return { ...parsed, scope: parsed.scope ?? 'current_file' };
       }
@@ -161,9 +161,14 @@ export function saveProjectState(state: PersistedProjectState): void {
 
   const tryWrite = (payload: PersistedProjectState) => {
     const serialized = JSON.stringify(payload);
-    localStorage.setItem(exactKey, serialized);
-    if (normKey !== exactKey) {
-      localStorage.setItem(normKey, serialized);
+    localStorage.setItem(normKey, serialized);
+    // Clean up legacy duplicate key so localStorage never stores two multi-MB copies
+    if (exactKey !== normKey) {
+      try {
+        localStorage.removeItem(exactKey);
+      } catch {
+        // Ignore cleanup errors
+      }
     }
   };
 
@@ -656,8 +661,25 @@ function populateCoverSheet(
           .join(', ')}${categories.length > 4 ? ', …' : ''})`
       : 'Keine definiert';
 
+  const revState = state.revisionState;
+  const baselineForCover = revState ? getActiveBaselineEntry(revState) : null;
+  const revisionCoverSummary =
+    revState && revState.released
+      ? `${formatRevisionDisplay(revState.currentRevision)}  |  ${revState.history.length} Stand/Stände in Historie${baselineForCover ? `  |  Vergleichsbasis: ${formatRevisionDisplay(baselineForCover.revision)}` : ''}`
+      : 'Entwurf (noch nicht freigegeben)';
+
+  const qtyEditCount = Object.keys(state.bomEdits?.quantityOverrides || {}).length;
+  const addedPosCount = state.bomEdits?.addedItems?.length ?? 0;
+  const removedPosCount = state.bomEdits?.removedItemIds?.length ?? 0;
+  const hasBomEditsForCover = qtyEditCount > 0 || addedPosCount > 0 || removedPosCount > 0;
+  const bomEditsCoverSummary = hasBomEditsForCover
+    ? `${qtyEditCount} Mengenänderung(en)  |  ${addedPosCount} angehängt  |  ${removedPosCount} entfernt`
+    : 'Keine (Original-Stückliste unverändert)';
+
   const metaRows: [string, string][] = [
     ['Quelldatei', state.fileName || '-'],
+    ['Revision & Historie', revisionCoverSummary],
+    ['Bauteiländerungen', bomEditsCoverSummary],
     ['Zuletzt aktualisiert', formatDateTimeDe(state.updatedAt)],
     [
       'Gültigkeitsbereich',
@@ -890,7 +912,17 @@ export async function embedConfigIntoExcelBuffer(
       verticalDpi: 300,
     },
   });
-  const json = buildConfigJsonString(stateWithContainer);
+  // Always preserve per-file revision history & BOM edits when embedding inside a source Excel file,
+  // even if the user's current config scope is 'global'.
+  const sanitizedForEmbed = sanitizeStateForScope(stateWithContainer, stateWithContainer.scope);
+  const embeddedPayload: PersistedProjectState = {
+    ...sanitizedForEmbed,
+    fileName: stateWithContainer.fileName,
+    revisionState: stateWithContainer.revisionState,
+    bomEdits: stateWithContainer.bomEdits,
+    exportMeta: stateWithContainer.exportMeta,
+  };
+  const json = JSON.stringify(embeddedPayload);
   configWs.getCell(1, 1).value = CONFIG_MAGIC_HEADER;
   let chunkRow = 2;
   for (let i = 0; i < json.length; i += CHUNK_SIZE) {

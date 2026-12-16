@@ -12,13 +12,11 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react';
-import type { BeistellteilConfig, BomItem } from '../types/bom';
+import type { BeistellteilConfig, BomItem, Buyer, Category } from '../types/bom';
 import type { FlattenedTreeRow } from '../utils/bomParser';
 import {
   formatQty,
   getBeistellteilNote,
-  getBuyerById,
-  getCategoryById,
   getItemBuyerId,
   getItemCategoryId,
   isItemPhantomAssembly,
@@ -47,8 +45,24 @@ interface BomTreeTableProps {
 }
 
 interface BomRowProps {
-  row: FlattenedTreeRow;
-  beistellConfig: BeistellteilConfig;
+  item: BomItem;
+  visibleChildrenCount: number;
+  hasVisibleChildren: boolean;
+  isExpanded: boolean;
+  isContextOnly: boolean;
+  isBeistellteil: boolean;
+  isDirectlyMarkedBeistellteil: boolean;
+  hasBeistellteilDescendant: boolean;
+  coveredByObjekt: string | null;
+  coveredByName: string;
+  assignedBuyerId: string | null;
+  assignedBuyerColor: string | null;
+  assignedCategoryId: string | null;
+  assignedCategoryColor: string | null;
+  isPhantom: boolean;
+  noteValue: string;
+  buyers: Buyer[];
+  categories: Category[];
   occurrenceCount: number;
   beistellAssignScope: 'part' | 'position';
   onToggleExpand: (id: string) => void;
@@ -68,8 +82,24 @@ interface BomRowProps {
 
 const BomRow = React.memo<BomRowProps>(
   ({
-    row,
-    beistellConfig,
+    item,
+    visibleChildrenCount,
+    hasVisibleChildren,
+    isExpanded,
+    isContextOnly,
+    isBeistellteil,
+    isDirectlyMarkedBeistellteil,
+    hasBeistellteilDescendant,
+    coveredByObjekt,
+    coveredByName,
+    assignedBuyerId,
+    assignedBuyerColor,
+    assignedCategoryId,
+    assignedCategoryColor,
+    isPhantom,
+    noteValue,
+    buyers,
+    categories,
     occurrenceCount,
     beistellAssignScope,
     onToggleExpand,
@@ -86,23 +116,15 @@ const BomRow = React.memo<BomRowProps>(
     onRemoveItem,
     onRestoreItem,
   }) => {
-    const { item } = row;
     const isRemovedRow = item.removalStatus === 'strikethrough';
     const indentSteps = Math.max(0, item.depth - 1);
-    const assignedBuyerId = row.isBeistellteil ? getItemBuyerId(item, beistellConfig) : null;
-    const assignedBuyer = getBuyerById(beistellConfig, assignedBuyerId);
-    const assignedCategoryId = row.isBeistellteil ? getItemCategoryId(item, beistellConfig) : null;
-    const assignedCategory = getCategoryById(beistellConfig, assignedCategoryId);
-    const isPhantom =
-      row.isBeistellteil && row.hasVisibleChildren && isItemPhantomAssembly(item, beistellConfig);
-    const noteValue = getBeistellteilNote(item, beistellConfig);
 
     const rowClasses = [
       item.depth === 1 ? 'row-depth-1' : '',
-      row.isContextOnly ? 'row-context-only' : '',
+      isContextOnly ? 'row-context-only' : '',
       isRemovedRow ? 'row-removed-strikethrough' : '',
-      !isRemovedRow && row.isBeistellteil ? 'row-beistellteil' : '',
-      !isRemovedRow && row.coveredByBeistellAncestor ? 'row-inside-beistell' : '',
+      !isRemovedRow && isBeistellteil ? 'row-beistellteil' : '',
+      !isRemovedRow && coveredByObjekt ? 'row-inside-beistell' : '',
       !isRemovedRow && item.isManuallyAdded ? 'row-manually-added' : '',
     ]
       .filter(Boolean)
@@ -119,15 +141,15 @@ const BomRow = React.memo<BomRowProps>(
                 ))}
               </span>
             )}
-            {row.hasVisibleChildren ? (
+            {hasVisibleChildren ? (
               <button
                 type="button"
                 className="expand-btn"
                 onClick={() => onToggleExpand(item.id)}
-                title={row.isExpanded ? 'Baugruppe zuklappen' : 'Baugruppe aufklappen'}
-                aria-label={row.isExpanded ? 'Zuklappen' : 'Aufklappen'}
+                title={isExpanded ? 'Baugruppe zuklappen' : 'Baugruppe aufklappen'}
+                aria-label={isExpanded ? 'Zuklappen' : 'Aufklappen'}
               >
-                {row.isExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                {isExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
               </button>
             ) : (
               <span className="leaf-spacer" aria-hidden="true">
@@ -136,19 +158,19 @@ const BomRow = React.memo<BomRowProps>(
             )}
             <span
               className="objekt-badge"
-              style={{ cursor: row.hasVisibleChildren ? 'pointer' : 'default' }}
+              style={{ cursor: hasVisibleChildren ? 'pointer' : 'default' }}
               onClick={() => {
-                if (row.hasVisibleChildren) onToggleExpand(item.id);
+                if (hasVisibleChildren) onToggleExpand(item.id);
               }}
             >
               {item.objekt}
             </span>
-            {row.hasVisibleChildren && (
+            {hasVisibleChildren && (
               <span className="child-count-tag" title="Unterpositionen in aktueller Ansicht">
-                {row.visibleChildrenCount}
+                {visibleChildrenCount}
               </span>
             )}
-            {!row.isBeistellteil && row.hasBeistellteilDescendant && (
+            {!isBeistellteil && hasBeistellteilDescendant && (
               <span
                 className="contains-beistell-dot"
                 title="Diese Baugruppe enthält mindestens ein Beistellteil"
@@ -248,23 +270,23 @@ const BomRow = React.memo<BomRowProps>(
         <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
           {isRemovedRow ? (
             <span className="removed-rev-pill">ENTFERNT</span>
-          ) : row.coveredByBeistellAncestor ? (
+          ) : coveredByObjekt ? (
             <span
-              className={`covered-beistell-badge ${row.isDirectlyMarkedBeistellteil ? 'also-separate' : ''}`}
+              className={`covered-beistell-badge ${isDirectlyMarkedBeistellteil ? 'also-separate' : ''}`}
               title={
-                row.isDirectlyMarkedBeistellteil
-                  ? `Bereits in komplett gelieferter Beistell-Baugruppe ${row.coveredByBeistellAncestor.objekt} (${row.coveredByBeistellAncestor.bezeichnung1}) enthalten – wird NICHT doppelt zur Gesamtsumme gezählt.`
-                  : `Unterteil der komplett gelieferten Beistell-Baugruppe ${row.coveredByBeistellAncestor.objekt} (${row.coveredByBeistellAncestor.bezeichnung1}).`
+                isDirectlyMarkedBeistellteil
+                  ? `Bereits in komplett gelieferter Beistell-Baugruppe ${coveredByObjekt} (${coveredByName}) enthalten – wird NICHT doppelt zur Gesamtsumme gezählt.`
+                  : `Unterteil der komplett gelieferten Beistell-Baugruppe ${coveredByObjekt} (${coveredByName}).`
               }
             >
               <Layers size={11} />
-              In BG {row.coveredByBeistellAncestor.objekt} enthalten
+              In BG {coveredByObjekt} enthalten
             </span>
           ) : (
             <>
               <button
                 type="button"
-                className={`beistell-toggle-btn ${row.isBeistellteil ? 'active' : ''}`}
+                className={`beistell-toggle-btn ${isBeistellteil ? 'active' : ''}`}
                 onClick={() => onToggleBeistellteil(item)}
                 title={
                   beistellAssignScope === 'part' && item.bauteilnummer
@@ -272,10 +294,10 @@ const BomRow = React.memo<BomRowProps>(
                     : `Beistellteil nur für Position ${item.objekt} umschalten`
                 }
               >
-                {row.isBeistellteil ? (
+                {isBeistellteil ? (
                   <>
                     <PackageCheck size={13} />
-                    {row.hasVisibleChildren ? 'Beistell-BG' : 'Beistellteil'}
+                    {hasVisibleChildren ? 'Beistell-BG' : 'Beistellteil'}
                   </>
                 ) : (
                   <>
@@ -292,7 +314,7 @@ const BomRow = React.memo<BomRowProps>(
                   {occurrenceCount}×
                 </span>
               )}
-              {row.isBeistellteil && row.hasVisibleChildren && item.bauteilnummer && (
+              {isBeistellteil && hasVisibleChildren && item.bauteilnummer && (
                 <div>
                   <button
                     type="button"
@@ -309,20 +331,20 @@ const BomRow = React.memo<BomRowProps>(
           )}
         </td>
         <td>
-          {row.isBeistellteil ? (
+          {isBeistellteil ? (
             <select
               className="buyer-select"
               style={{
                 width: '100%',
-                borderColor: assignedBuyer ? assignedBuyer.color : undefined,
-                color: assignedBuyer ? assignedBuyer.color : 'var(--ink-muted)',
+                borderColor: assignedBuyerColor ?? undefined,
+                color: assignedBuyerColor ?? 'var(--ink-muted)',
               }}
               value={assignedBuyerId || ''}
               onChange={(e) => onAssignBuyer(item, e.target.value || null)}
               title="Einkäufer / Beschaffer für dieses Beistellteil zuweisen"
             >
               <option value="">— offen —</option>
-              {beistellConfig.buyers.map((b) => (
+              {buyers.map((b) => (
                 <option key={b.id} value={b.id} style={{ color: '#0f172a' }}>
                   {b.name}
                 </option>
@@ -331,20 +353,20 @@ const BomRow = React.memo<BomRowProps>(
           ) : null}
         </td>
         <td>
-          {row.isBeistellteil ? (
+          {isBeistellteil ? (
             <select
               className="buyer-select"
               style={{
                 width: '100%',
-                borderColor: assignedCategory ? assignedCategory.color : undefined,
-                color: assignedCategory ? assignedCategory.color : 'var(--ink-muted)',
+                borderColor: assignedCategoryColor ?? undefined,
+                color: assignedCategoryColor ?? 'var(--ink-muted)',
               }}
               value={assignedCategoryId || ''}
               onChange={(e) => onAssignCategory(item, e.target.value || null)}
               title="Kategorie für dieses Beistellteil zuweisen"
             >
               <option value="">— keine —</option>
-              {beistellConfig.categories.map((c) => (
+              {categories.map((c) => (
                 <option key={c.id} value={c.id} style={{ color: '#0f172a' }}>
                   {c.name}
                 </option>
@@ -448,6 +470,18 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
     'bom_tree',
     columns
   );
+
+  const buyerColorById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const b of beistellConfig.buyers) m.set(b.id, b.color);
+    return m;
+  }, [beistellConfig.buyers]);
+
+  const categoryColorById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const c of beistellConfig.categories) m.set(c.id, c.color);
+    return m;
+  }, [beistellConfig.categories]);
 
   if (rows.length === 0) {
     return (
@@ -598,30 +632,65 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
-              <BomRow
-                key={row.item.id}
-                row={row}
-                beistellConfig={beistellConfig}
-                occurrenceCount={
-                  row.item.bauteilnummer ? partOccurrenceCounts[row.item.bauteilnummer] ?? 1 : 1
-                }
-                beistellAssignScope={beistellAssignScope}
-                onToggleExpand={onToggleExpand}
-                onToggleBeistellteil={onToggleBeistellteil}
-                onTogglePhantomPart={onTogglePhantomPart}
-                onAssignBuyer={onAssignBuyer}
-                onAssignCategory={onAssignCategory}
-                onUpdateItemNote={onUpdateItemNote}
-                extraHeaders={extraHeaders}
-                editMode={editMode}
-                onChangeItemQuantity={onChangeItemQuantity}
-                onResetItemQuantity={onResetItemQuantity}
-                onRequestAppendChild={onRequestAppendChild}
-                onRemoveItem={onRemoveItem}
-                onRestoreItem={onRestoreItem}
-              />
-            ))}
+            {rows.map((row) => {
+              const { item } = row;
+              const assignedBuyerId = row.isBeistellteil
+                ? getItemBuyerId(item, beistellConfig)
+                : null;
+              const assignedCategoryId = row.isBeistellteil
+                ? getItemCategoryId(item, beistellConfig)
+                : null;
+              const isPhantom =
+                row.isBeistellteil &&
+                row.hasVisibleChildren &&
+                isItemPhantomAssembly(item, beistellConfig);
+              const noteValue = getBeistellteilNote(item, beistellConfig);
+
+              return (
+                <BomRow
+                  key={item.id}
+                  item={item}
+                  visibleChildrenCount={row.visibleChildrenCount}
+                  hasVisibleChildren={row.hasVisibleChildren}
+                  isExpanded={row.isExpanded}
+                  isContextOnly={row.isContextOnly}
+                  isBeistellteil={row.isBeistellteil}
+                  isDirectlyMarkedBeistellteil={row.isDirectlyMarkedBeistellteil}
+                  hasBeistellteilDescendant={row.hasBeistellteilDescendant}
+                  coveredByObjekt={row.coveredByBeistellAncestor?.objekt ?? null}
+                  coveredByName={row.coveredByBeistellAncestor?.bezeichnung1 ?? ''}
+                  assignedBuyerId={assignedBuyerId}
+                  assignedBuyerColor={
+                    assignedBuyerId ? buyerColorById.get(assignedBuyerId) ?? null : null
+                  }
+                  assignedCategoryId={assignedCategoryId}
+                  assignedCategoryColor={
+                    assignedCategoryId ? categoryColorById.get(assignedCategoryId) ?? null : null
+                  }
+                  isPhantom={isPhantom}
+                  noteValue={noteValue}
+                  buyers={beistellConfig.buyers}
+                  categories={beistellConfig.categories}
+                  occurrenceCount={
+                    item.bauteilnummer ? partOccurrenceCounts[item.bauteilnummer] ?? 1 : 1
+                  }
+                  beistellAssignScope={beistellAssignScope}
+                  onToggleExpand={onToggleExpand}
+                  onToggleBeistellteil={onToggleBeistellteil}
+                  onTogglePhantomPart={onTogglePhantomPart}
+                  onAssignBuyer={onAssignBuyer}
+                  onAssignCategory={onAssignCategory}
+                  onUpdateItemNote={onUpdateItemNote}
+                  extraHeaders={extraHeaders}
+                  editMode={editMode}
+                  onChangeItemQuantity={onChangeItemQuantity}
+                  onResetItemQuantity={onResetItemQuantity}
+                  onRequestAppendChild={onRequestAppendChild}
+                  onRemoveItem={onRemoveItem}
+                  onRestoreItem={onRestoreItem}
+                />
+              );
+            })}
           </tbody>
         </table>
       </div>
