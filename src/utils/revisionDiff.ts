@@ -1,9 +1,12 @@
 import type {
   BeistellteilConfig,
+  BomEdits,
   BomItem,
   CompactBomRow,
   DiffSegment,
   FastenerConfig,
+  LieferabstimmungItem,
+  LieferabstimmungSupplierGroup,
   ParsedBom,
   PdfExportOptions,
   RevisionEntry,
@@ -11,8 +14,12 @@ import type {
   RevisionSnapshot,
   RevisionState,
   RowDiffInfo,
+  SortMode,
+  SupplierLieferNumbering,
 } from '../types/bom';
 import {
+  UNASSIGNED_BUYER_ID,
+  buildLieferabstimmungGroups,
   formatShortItemLabel,
   getBuyerById,
   getCategoryById,
@@ -34,6 +41,7 @@ export function createInitialRevisionState(): RevisionState {
     currentRevision: '',
     compareBaselineId: null,
     history: [],
+    lieferNumbering: {},
   };
 }
 
@@ -45,6 +53,8 @@ export function normalizeRevisionState(raw?: Partial<RevisionState> | null): Rev
     currentRevision: typeof raw.currentRevision === 'string' ? raw.currentRevision : '',
     compareBaselineId: typeof raw.compareBaselineId === 'string' ? raw.compareBaselineId : null,
     history: Array.isArray(raw.history) ? raw.history : [],
+    lieferNumbering:
+      raw.lieferNumbering && typeof raw.lieferNumbering === 'object' ? raw.lieferNumbering : {},
   };
 }
 
@@ -160,29 +170,34 @@ export function buildExportFileName(
 }
 
 /**
- * Creates a compact, JSON-serializable snapshot of the complete current BOM + configs.
+ * Creates a compact, JSON-serializable snapshot of the complete current ACTIVE BOM + configs.
+ * Items marked `removalStatus === 'strikethrough'` are intentionally omitted so the NEXT
+ * revision recognizes them as already removed and omits them while preserving numbering gaps.
  */
 export function createRevisionSnapshot(
   bom: ParsedBom,
   includeDoc: boolean,
   beistellConfig: BeistellteilConfig,
-  fastenerConfig: FastenerConfig
+  fastenerConfig: FastenerConfig,
+  bomEdits?: BomEdits
 ): RevisionSnapshot {
-  const rows: CompactBomRow[] = bom.items.map((it) => {
-    const row: CompactBomRow = {
-      o: it.objekt,
-      bn: it.bauteilnummer,
-      q: it.anzahl,
-      qr: it.anzahlRaw,
-      b1: it.bezeichnung1,
-      b2: it.bezeichnung2,
-      d: it.beschreibung,
-    };
-    if (Object.keys(it.extraColumns).length > 0) {
-      row.ex = { ...it.extraColumns };
-    }
-    return row;
-  });
+  const rows: CompactBomRow[] = bom.items
+    .filter((it) => it.removalStatus !== 'strikethrough')
+    .map((it) => {
+      const row: CompactBomRow = {
+        o: it.objekt,
+        bn: it.bauteilnummer,
+        q: it.anzahl,
+        qr: it.anzahlRaw,
+        b1: it.bezeichnung1,
+        b2: it.bezeichnung2,
+        d: it.beschreibung,
+      };
+      if (Object.keys(it.extraColumns).length > 0) {
+        row.ex = { ...it.extraColumns };
+      }
+      return row;
+    });
 
   return {
     fileName: bom.fileName,
@@ -192,7 +207,30 @@ export function createRevisionSnapshot(
     includeDoc,
     beistellConfig: JSON.parse(JSON.stringify(beistellConfig)) as BeistellteilConfig,
     fastenerConfig: JSON.parse(JSON.stringify(fastenerConfig)) as FastenerConfig,
+    bomEdits: bomEdits ? (JSON.parse(JSON.stringify(bomEdits)) as BomEdits) : undefined,
   };
+}
+
+/**
+ * Extracts the set of active item IDs stored in a RevisionSnapshot (using the same duplicate-ID logic
+ * as `reconstructBomFromSnapshot`). Used to determine which removed items should appear struck-through
+ * in the current revision vs. completely omitted in subsequent revisions.
+ */
+export function getSnapshotActiveItemIds(snapshot: RevisionSnapshot | null): Set<string> | null {
+  if (!snapshot) return null;
+  const ids = new Set<string>();
+  const idCounter: Record<string, number> = {};
+  for (const r of snapshot.rows) {
+    let id = r.o;
+    if (idCounter[id] !== undefined) {
+      idCounter[id] += 1;
+      id = `${r.o}#${idCounter[id]}`;
+    } else {
+      idCounter[id] = 0;
+    }
+    ids.add(id);
+  }
+  return ids;
 }
 
 /**
@@ -430,30 +468,58 @@ export function computeTextDiffSegments(
  */
 export function computeTableRowsDiff(
   baselineMap: Map<string, string[]> | null,
-  currentRows: { key: string; cells: string[] }[],
+  currentRows: { key: string; cells: string[]; forceRemoved?: boolean; forceAdded?: boolean }[],
   ignoreColIndices: Set<number> = new Set(),
-  atomicColIndices: Set<number> = new Set()
+  atomicColIndices: Set<number> = new Set(),
+  highlightAllColsOnAdded = false
 ): RowDiffInfo[] {
   if (!baselineMap) {
-    return currentRows.map((row) => ({
-      status: 'unchanged',
-      rowChanged: false,
-      cells: row.cells.map((txt) => ({
-        changed: false,
-        allChanged: false,
-        segments: txt ? [{ text: txt, changed: false }] : [],
-      })),
-    }));
+    return currentRows.map((row) => {
+      if (row.forceRemoved) {
+        return {
+          status: 'removed',
+          rowChanged: true,
+          strikethrough: true,
+          cells: row.cells.map((txt) => ({
+            changed: txt.length > 0,
+            allChanged: txt.length > 0,
+            segments: txt ? [{ text: txt, changed: true }] : [],
+          })),
+        };
+      }
+      return {
+        status: 'unchanged',
+        rowChanged: false,
+        cells: row.cells.map((txt) => ({
+          changed: false,
+          allChanged: false,
+          segments: txt ? [{ text: txt, changed: false }] : [],
+        })),
+      };
+    });
   }
 
   return currentRows.map((row) => {
-    const baseCells = baselineMap.get(row.key);
+    if (row.forceRemoved) {
+      return {
+        status: 'removed',
+        rowChanged: true,
+        strikethrough: true,
+        cells: row.cells.map((txt) => ({
+          changed: txt.length > 0,
+          allChanged: txt.length > 0,
+          segments: txt ? [{ text: txt, changed: true }] : [],
+        })),
+      };
+    }
+
+    const baseCells = row.forceAdded ? undefined : baselineMap.get(row.key);
     if (!baseCells) {
       return {
         status: 'added',
         rowChanged: true,
         cells: row.cells.map((txt, colIdx) => {
-          const isIgnored = ignoreColIndices.has(colIdx);
+          const isIgnored = !highlightAllColsOnAdded && ignoreColIndices.has(colIdx);
           return {
             changed: !isIgnored && txt.length > 0,
             allChanged: !isIgnored && txt.length > 0,
@@ -496,6 +562,323 @@ export function computeTableRowsDiff(
       cells: cellDiffs,
     };
   });
+}
+
+// --- Stable Lieferabstimmung Numbering & Two-Stage Removal ---
+
+/**
+ * Updates (monotonically extends) the per-supplier stable position numbering registry
+ * whenever Erstausgabe is released or a revision is bumped/frozen.
+ *
+ * Rules:
+ * - Existing active parts at a supplier keep their exact `posNumber`.
+ * - Parts that disappeared from a supplier are marked `active: false`; their `posNumber`
+ *   stays permanently reserved so subsequent revisions skip that number cleanly.
+ * - Any newly added / transferred part is strictly appended at the end (`nextPos++`).
+ */
+export function updateLieferNumberingRegistry(
+  existingRegistry: Record<string, SupplierLieferNumbering> | undefined,
+  bom: ParsedBom,
+  beistellConfig: BeistellteilConfig,
+  includeDoc: boolean,
+  sortMode: SortMode = 'category_asc',
+  explodeAssemblies = false
+): Record<string, SupplierLieferNumbering> {
+  const nextRegistry: Record<string, SupplierLieferNumbering> = {};
+  if (existingRegistry) {
+    for (const [k, v] of Object.entries(existingRegistry)) {
+      nextRegistry[k] = {
+        nextPos: v.nextPos,
+        entries: v.entries.map((e) => ({ ...e })),
+      };
+    }
+  }
+
+  const groups = buildLieferabstimmungGroups(
+    bom,
+    beistellConfig,
+    includeDoc,
+    sortMode,
+    explodeAssemblies,
+    null,
+    null
+  );
+
+  const activeKeysBySupplier = new Map<string, Set<string>>();
+  for (const g of groups) {
+    const supplierKey = g.buyerId ?? UNASSIGNED_BUYER_ID;
+    const activeSet = new Set(g.items.map((it) => it.key));
+    activeKeysBySupplier.set(supplierKey, activeSet);
+
+    let reg = nextRegistry[supplierKey];
+    if (!reg) {
+      reg = { nextPos: 1, entries: [] };
+      nextRegistry[supplierKey] = reg;
+    }
+
+    // Mark slots no longer present at this supplier as inactive (number stays reserved!)
+    for (const entry of reg.entries) {
+      if (entry.active !== false && !activeSet.has(entry.partKey)) {
+        entry.active = false;
+      }
+    }
+
+    // Append any new/transferred items strictly at the bottom with the next free number
+    for (const item of g.items) {
+      const hasActiveSlot = reg.entries.some(
+        (e) => e.partKey === item.key && e.active !== false
+      );
+      if (!hasActiveSlot) {
+        reg.entries.push({
+          posNumber: reg.nextPos,
+          partKey: item.key,
+          active: true,
+        });
+        reg.nextPos += 1;
+      }
+    }
+  }
+
+  // Suppliers that lost all items: mark all their slots inactive
+  for (const [supplierKey, reg] of Object.entries(nextRegistry)) {
+    if (!activeKeysBySupplier.has(supplierKey)) {
+      for (const entry of reg.entries) {
+        entry.active = false;
+      }
+    }
+  }
+
+  return nextRegistry;
+}
+
+export interface RevisionAwareLieferRow {
+  posNumber: number;
+  status: 'unchanged' | 'added' | 'modified' | 'removed';
+  /** Active current item (for active rows) or baseline item (for struck-through removed rows) */
+  item: LieferabstimmungItem;
+  /** Matching baseline item at this same supplier (null if newly added/transferred here) */
+  baselineItem: LieferabstimmungItem | null;
+}
+
+export interface RevisionAwareLieferSupplierGroup {
+  buyerId: string | null;
+  supplierKey: string;
+  buyerName: string;
+  buyerColor: string;
+  buyerDescription?: string;
+  rows: RevisionAwareLieferRow[];
+  /** Sum of ACTIVE (non-removed) pieces only */
+  totalPieces: number;
+  /** Count of ACTIVE (non-removed) unique articles only */
+  uniquePartsCount: number;
+  categorySummary: { categoryName: string; count: number; pieces: number }[];
+}
+
+/**
+ * Builds the revision-aware Lieferabstimmung per supplier:
+ * - Before release (draft): normal sorted numbering 1..N.
+ * - After release:
+ *   1. Every supplier preserves its original permanent `posNumber`s from `revisionState.lieferNumbering`
+ *      (seeded automatically from the baseline/first revision if not yet initialized).
+ *   2. A part moved away from / removed from a supplier that WAS present in the comparison baseline
+ *      remains at its ORIGINAL position with `status: 'removed'` (yellow row, red strikethrough text),
+ *      excluded from active piece totals.
+ *   3. In the NEXT revision (when it is no longer in the comparison baseline), the row is completely
+ *      omitted while its `posNumber` is permanently skipped so all remaining positions keep their exact numbers!
+ *   4. A part newly added or transferred TO a supplier is strictly appended at the bottom (`nextPos`)
+ *      with `status: 'added'` (yellow row, entire text bold red).
+ */
+export function buildRevisionAwareLieferabstimmung(
+  currentGroups: LieferabstimmungSupplierGroup[],
+  baselineGroups: LieferabstimmungSupplierGroup[] | null,
+  revisionState: RevisionState
+): RevisionAwareLieferSupplierGroup[] {
+  // Draft mode (not released): standard dynamic sequential numbering
+  if (!revisionState.released) {
+    return currentGroups.map((g) => ({
+      buyerId: g.buyerId,
+      supplierKey: g.buyerId ?? UNASSIGNED_BUYER_ID,
+      buyerName: g.buyerName,
+      buyerColor: g.buyerColor,
+      buyerDescription: g.buyerDescription,
+      rows: g.items.map((item, idx) => ({
+        posNumber: idx + 1,
+        status: 'unchanged',
+        item,
+        baselineItem: null,
+      })),
+      totalPieces: g.totalPieces,
+      uniquePartsCount: g.uniquePartsCount,
+      categorySummary: g.categorySummary,
+    }));
+  }
+
+  const currBySupplier = new Map<string, LieferabstimmungSupplierGroup>();
+  for (const g of currentGroups) {
+    currBySupplier.set(g.buyerId ?? UNASSIGNED_BUYER_ID, g);
+  }
+
+  const baseBySupplier = new Map<string, LieferabstimmungSupplierGroup>();
+  if (baselineGroups) {
+    for (const g of baselineGroups) {
+      baseBySupplier.set(g.buyerId ?? UNASSIGNED_BUYER_ID, g);
+    }
+  }
+
+  // Preserve supplier ordering: all current suppliers first, then any baseline-only supplier that lost all items in this revision
+  const orderedSupplierKeys: string[] = [];
+  for (const g of currentGroups) {
+    const sk = g.buyerId ?? UNASSIGNED_BUYER_ID;
+    if (!orderedSupplierKeys.includes(sk)) orderedSupplierKeys.push(sk);
+  }
+  if (baselineGroups) {
+    for (const g of baselineGroups) {
+      const sk = g.buyerId ?? UNASSIGNED_BUYER_ID;
+      if (!orderedSupplierKeys.includes(sk)) orderedSupplierKeys.push(sk);
+    }
+  }
+
+  const registry = revisionState.lieferNumbering ?? {};
+  const result: RevisionAwareLieferSupplierGroup[] = [];
+
+  for (const supplierKey of orderedSupplierKeys) {
+    const currGroup = currBySupplier.get(supplierKey) ?? null;
+    const baseGroup = baseBySupplier.get(supplierKey) ?? null;
+    const metaGroup = currGroup ?? baseGroup!;
+
+    const currItemsMap = new Map<string, LieferabstimmungItem>();
+    if (currGroup) {
+      for (const it of currGroup.items) currItemsMap.set(it.key, it);
+    }
+
+    const baseItemsMap = new Map<string, LieferabstimmungItem>();
+    if (baseGroup) {
+      for (const it of baseGroup.items) baseItemsMap.set(it.key, it);
+    }
+
+    // Build working slot lookup from persisted registry:
+    // - activeSlotByKey: slots currently active (or seeded) -> used for active items
+    // - latestSlotByKey: latest slot including inactive -> used to render baseline-removed items at their original position
+    const savedReg = registry[supplierKey];
+    const activeSlotByKey = new Map<string, number>();
+    const latestSlotByKey = new Map<string, number>();
+    let nextPos = 1;
+
+    if (savedReg && savedReg.entries.length > 0) {
+      nextPos = Math.max(savedReg.nextPos, 1);
+      for (const entry of savedReg.entries) {
+        if (entry.posNumber >= nextPos) nextPos = entry.posNumber + 1;
+        latestSlotByKey.set(entry.partKey, entry.posNumber);
+        if (entry.active !== false) {
+          activeSlotByKey.set(entry.partKey, entry.posNumber);
+        }
+      }
+      if (baseGroup) {
+        for (const bIt of baseGroup.items) {
+          if (!latestSlotByKey.has(bIt.key)) {
+            const p = nextPos++;
+            latestSlotByKey.set(bIt.key, p);
+            activeSlotByKey.set(bIt.key, p);
+          }
+        }
+      }
+    } else if (baseGroup) {
+      for (const bIt of baseGroup.items) {
+        const p = nextPos++;
+        latestSlotByKey.set(bIt.key, p);
+        activeSlotByKey.set(bIt.key, p);
+      }
+    }
+
+    const rows: RevisionAwareLieferRow[] = [];
+    const placedKeys = new Set<string>();
+
+    // 1. Place all items that have an existing registered slot:
+    //    - Active in both curr & base -> keeps its exact slot
+    //    - Removed since base (!curr && base) -> stays at its original slot (latestSlotByKey), marked 'removed' (strikethrough)
+    //    - Newly added & already registered as active (Workflow A bump) -> keeps its appended active slot, marked 'added'
+    const candidateKeys = new Set<string>([
+      ...activeSlotByKey.keys(),
+      ...baseItemsMap.keys(),
+    ]);
+    const existingCandidates: { key: string; posNumber: number; kind: 'both' | 'removed' | 'added' }[] = [];
+
+    for (const key of candidateKeys) {
+      const inCurr = currItemsMap.has(key);
+      const inBase = baseItemsMap.has(key);
+      if (inCurr && inBase) {
+        const pos = activeSlotByKey.get(key) ?? latestSlotByKey.get(key);
+        if (pos !== undefined) existingCandidates.push({ key, posNumber: pos, kind: 'both' });
+      } else if (!inCurr && inBase) {
+        const pos = latestSlotByKey.get(key);
+        if (pos !== undefined) existingCandidates.push({ key, posNumber: pos, kind: 'removed' });
+      } else if (inCurr && !inBase) {
+        const pos = activeSlotByKey.get(key);
+        if (pos !== undefined) existingCandidates.push({ key, posNumber: pos, kind: 'added' });
+      }
+    }
+    existingCandidates.sort((a, b) => a.posNumber - b.posNumber);
+
+    for (const { key, posNumber, kind } of existingCandidates) {
+      if (kind === 'both') {
+        rows.push({
+          posNumber,
+          status: 'unchanged',
+          item: currItemsMap.get(key)!,
+          baselineItem: baseItemsMap.get(key)!,
+        });
+      } else if (kind === 'removed') {
+        const baseIt = baseItemsMap.get(key)!;
+        rows.push({
+          posNumber,
+          status: 'removed',
+          item: baseIt,
+          baselineItem: baseIt,
+        });
+      } else {
+        rows.push({
+          posNumber,
+          status: 'added',
+          item: currItemsMap.get(key)!,
+          baselineItem: null,
+        });
+      }
+      placedKeys.add(key);
+    }
+
+    // 2. Append any brand-new / newly-transferred items strictly at the bottom (nextPos++)
+    if (currGroup) {
+      for (const currIt of currGroup.items) {
+        if (placedKeys.has(currIt.key)) continue;
+        rows.push({
+          posNumber: nextPos++,
+          status: 'added',
+          item: currIt,
+          baselineItem: null,
+        });
+        placedKeys.add(currIt.key);
+      }
+    }
+
+    // Ensure final rows are strictly ordered by posNumber (so appended items are guaranteed at the bottom!)
+    rows.sort((a, b) => a.posNumber - b.posNumber);
+
+    if (rows.length === 0) continue;
+
+    result.push({
+      buyerId: metaGroup.buyerId,
+      supplierKey,
+      buyerName: metaGroup.buyerName,
+      buyerColor: metaGroup.buyerColor,
+      buyerDescription: metaGroup.buyerDescription,
+      rows,
+      totalPieces: currGroup ? currGroup.totalPieces : 0,
+      uniquePartsCount: currGroup ? currGroup.uniquePartsCount : 0,
+      categorySummary: currGroup ? currGroup.categorySummary : [],
+    });
+  }
+
+  return result;
 }
 
 export interface RevisionChangeSummaryItem {
@@ -565,6 +948,7 @@ export function computeLiveRevisionSummary(
 
   const currMap = new Map<string, { item: BomItem; fields: Record<string, string> }>();
   for (const it of currentBom.items) {
+    if (it.removalStatus === 'strikethrough') continue;
     if (!currentIncludeDoc && it.isDoc) continue;
     currMap.set(it.id, {
       item: it,

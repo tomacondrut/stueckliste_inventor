@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import { STAG_LOGO_DATA_URL } from '../assets/stagLogoData';
 import type {
   BeistellteilConfig,
+  BomEdits,
   ConfigScope,
   FastenerConfig,
   PersistedExportMeta,
@@ -23,6 +24,7 @@ export interface PersistedProjectState {
   fastenerConfig?: FastenerConfig;
   revisionState?: RevisionState;
   exportMeta?: PersistedExportMeta;
+  bomEdits?: BomEdits;
   updatedAt: number;
 }
 
@@ -278,6 +280,7 @@ export function sanitizeStateForScope(
     scope: 'global',
     fileName: '*',
     revisionState: undefined,
+    bomEdits: undefined,
     savedFilters: (state.savedFilters || []).filter((f) => f.groupMode === 'by_part'),
     beistellConfig: {
       ...state.beistellConfig,

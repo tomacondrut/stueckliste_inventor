@@ -16,14 +16,20 @@ import {
   Tags,
   RefreshCw,
   GitBranch,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Undo2,
 } from 'lucide-react';
 import { StagLogo3D } from './components/StagLogo3D';
 import inventorLogoUrl from './assets/inventor_logo.png';
 import type {
   ActiveViewTab,
+  AddedBomItemSpec,
   AggregatedBeistellteil,
   AssemblyBeistellEntry,
   BeistellteilConfig,
+  BomEdits,
   BomItem,
   Buyer,
   Category,
@@ -83,8 +89,17 @@ import {
   formatRevisionDisplay,
   getActiveBaselineEntry,
   getNextRevisionCode,
+  getSnapshotActiveItemIds,
   normalizeRevisionState,
+  updateLieferNumberingRegistry,
 } from './utils/revisionDiff';
+import {
+  applyBomEdits,
+  createEmptyBomEdits,
+  getNextAppendObjekt,
+  getRemovedItemsOverview,
+  normalizeBomEdits,
+} from './utils/bomEdits';
 import {
   ensureReadPermission,
   ensureWritePermission,
@@ -114,6 +129,7 @@ import { CategoryManagerModal } from './components/CategoryManagerModal';
 import { FastenerFilterModal } from './components/FastenerFilterModal';
 import { PdfExportModal, type PdfModalPreset } from './components/PdfExportModal';
 import { RevisionModal } from './components/RevisionModal';
+import { AddBomPositionModal } from './components/AddBomPositionModal';
 import {
   ConfigManagerModal,
   type LinkedTargetInfo,
@@ -121,7 +137,13 @@ import {
 } from './components/ConfigManagerModal';
 
 export function App() {
-  const [bom, setBom] = useState<ParsedBom | null>(null);
+  const [rawBom, setRawBom] = useState<ParsedBom | null>(null);
+  const [bomEdits, setBomEdits] = useState<BomEdits>(createEmptyBomEdits);
+  const [editMode, setEditMode] = useState<boolean>(false);
+  const [addPositionDialog, setAddPositionDialog] = useState<{
+    open: boolean;
+    parentItem: BomItem | null;
+  }>({ open: false, parentItem: null });
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // View & Navigation
@@ -190,6 +212,27 @@ export function App() {
   const deferredQuickSearch = useDeferredValue(quickSearch);
   const deferredExpandedIds = useDeferredValue(expandedIds);
 
+  // Derive active revision baseline & effective BOM (applying non-destructive Edit-Mode edits + 2-stage removal)
+  const activeRevisionBaseline = useMemo(
+    () => getActiveBaselineEntry(revisionState),
+    [revisionState]
+  );
+
+  const baselineActiveItemIds = useMemo(
+    () => getSnapshotActiveItemIds(activeRevisionBaseline?.snapshot ?? null),
+    [activeRevisionBaseline]
+  );
+
+  const bom = useMemo(
+    () => (rawBom ? applyBomEdits(rawBom, bomEdits, baselineActiveItemIds) : null),
+    [rawBom, bomEdits, baselineActiveItemIds]
+  );
+
+  const removedItemsOverview = useMemo(
+    () => (rawBom ? getRemovedItemsOverview(rawBom, bomEdits, baselineActiveItemIds) : []),
+    [rawBom, bomEdits, baselineActiveItemIds]
+  );
+
   // Build current PersistedProjectState snapshot
   const buildCurrentPersistedState = useCallback(
     (overrideScope?: ConfigScope): PersistedProjectState | null => {
@@ -208,6 +251,7 @@ export function App() {
         fastenerConfig,
         revisionState,
         exportMeta,
+        bomEdits,
         updatedAt: Date.now(),
       };
     },
@@ -220,6 +264,7 @@ export function App() {
       fastenerConfig,
       revisionState,
       exportMeta,
+      bomEdits,
     ]
   );
 
@@ -272,7 +317,9 @@ export function App() {
       }
 
       skipNextAutoSyncRef.current = true;
-      setBom(parsed);
+      setRawBom(parsed);
+      setEditMode(false);
+      setAddPositionDialog({ open: false, parentItem: null });
       setErrorMessage(null);
       setActiveTab('bom');
       setDepthSlider(1);
@@ -303,6 +350,7 @@ export function App() {
         setRevisionState(
           normalizeRevisionState(embeddedConfig.revisionState ?? fileRestored?.revisionState)
         );
+        setBomEdits(normalizeBomEdits(embeddedConfig.bomEdits ?? fileRestored?.bomEdits));
         setExportMeta(mergeExportMeta(embeddedConfig.exportMeta ?? fileRestored?.exportMeta));
         setConfigSourceNotice('Eingebettete Konfiguration aus Excel geladen');
       } else if (configScope === 'global' && globalRestored) {
@@ -311,6 +359,7 @@ export function App() {
         setBeistellConfig(normalizeBeistellConfig(globalRestored.beistellConfig));
         setFastenerConfig(globalRestored.fastenerConfig || DEFAULT_FASTENER_CONFIG);
         setRevisionState(normalizeRevisionState(fileRestored?.revisionState));
+        setBomEdits(normalizeBomEdits(fileRestored?.bomEdits));
         setExportMeta(mergeExportMeta(fileRestored?.exportMeta ?? globalRestored.exportMeta));
         setConfigSourceNotice('Globale Konfiguration automatisch angewendet');
       } else if (fileRestored) {
@@ -319,6 +368,7 @@ export function App() {
         setBeistellConfig(normalizeBeistellConfig(fileRestored.beistellConfig));
         setFastenerConfig(fileRestored.fastenerConfig || DEFAULT_FASTENER_CONFIG);
         setRevisionState(normalizeRevisionState(fileRestored.revisionState));
+        setBomEdits(normalizeBomEdits(fileRestored.bomEdits));
         setExportMeta(mergeExportMeta(fileRestored.exportMeta));
         setConfigSourceNotice(null);
       } else if (globalRestored && !prefillDemoBeistell) {
@@ -327,6 +377,7 @@ export function App() {
         setBeistellConfig(normalizeBeistellConfig(globalRestored.beistellConfig));
         setFastenerConfig(globalRestored.fastenerConfig || DEFAULT_FASTENER_CONFIG);
         setRevisionState(createInitialRevisionState());
+        setBomEdits(createEmptyBomEdits());
         setExportMeta(mergeExportMeta(globalRestored.exportMeta));
         setConfigScope('global');
         setConfigSourceNotice('Globale Konfiguration automatisch angewendet');
@@ -335,6 +386,7 @@ export function App() {
         setSavedFilters([]);
         setFastenerConfig(DEFAULT_FASTENER_CONFIG);
         setRevisionState(createInitialRevisionState());
+        setBomEdits(createEmptyBomEdits());
         setExportMeta(mergeExportMeta(null));
         setConfigSourceNotice(null);
         if (prefillDemoBeistell) {
@@ -471,6 +523,7 @@ export function App() {
     fastenerConfig,
     revisionState,
     exportMeta,
+    bomEdits,
     syncToLinkedHandles,
   ]);
 
@@ -641,6 +694,9 @@ export function App() {
     if (parsed.fastenerConfig) setFastenerConfig(parsed.fastenerConfig);
     if (parsed.revisionState) {
       setRevisionState(normalizeRevisionState(parsed.revisionState));
+    }
+    if (parsed.bomEdits) {
+      setBomEdits(normalizeBomEdits(parsed.bomEdits));
     }
     if (parsed.exportMeta) {
       const globalMeta = loadGlobalExportMeta();
@@ -1397,6 +1453,95 @@ export function App() {
     setSavedFilters((prev) => prev.map((f) => ({ ...f, enabled })));
   }, []);
 
+  // --- Bearbeitungsmodus (Gesamtstückliste: Menge ändern/zurücksetzen, anhängen, entfernen) ---
+  const handleChangeItemQuantity = useCallback((item: BomItem, newQty: number) => {
+    const rounded = Math.round(newQty * 10000) / 10000;
+    const origQty = item.originalAnzahl ?? item.anzahl;
+    setBomEdits((prev) => {
+      const nextOverrides = { ...prev.quantityOverrides };
+      if (Math.abs(rounded - origQty) < 1e-6) {
+        delete nextOverrides[item.id];
+      } else {
+        nextOverrides[item.id] = rounded;
+      }
+      return { ...prev, quantityOverrides: nextOverrides };
+    });
+  }, []);
+
+  const handleResetItemQuantity = useCallback((item: BomItem) => {
+    setBomEdits((prev) => {
+      if (prev.quantityOverrides[item.id] === undefined) return prev;
+      const nextOverrides = { ...prev.quantityOverrides };
+      delete nextOverrides[item.id];
+      return { ...prev, quantityOverrides: nextOverrides };
+    });
+  }, []);
+
+  const handleResetAllQuantities = useCallback(() => {
+    setBomEdits((prev) => ({ ...prev, quantityOverrides: {} }));
+  }, []);
+
+  const handleAddPosition = useCallback(
+    (spec: AddedBomItemSpec, markAsBeistellteil: boolean) => {
+      setBomEdits((prev) => ({
+        ...prev,
+        addedItems: [...prev.addedItems, spec],
+      }));
+      if (spec.parentId) {
+        setExpandedIds((prev) => {
+          const next = new Set(prev);
+          next.add(spec.parentId!);
+          return next;
+        });
+      }
+      if (markAsBeistellteil) {
+        setBeistellConfig((prev) => {
+          if (spec.bauteilnummer) {
+            const set = new Set(prev.suppliedPartNumbers);
+            set.add(spec.bauteilnummer);
+            return { ...prev, suppliedPartNumbers: Array.from(set) };
+          }
+          const posSet = new Set(prev.suppliedPositions);
+          posSet.add(spec.id);
+          return { ...prev, suppliedPositions: Array.from(posSet) };
+        });
+      }
+    },
+    []
+  );
+
+  const handleRemoveItem = useCallback(
+    (item: BomItem) => {
+      // If it was added manually in an unreleased draft (never in any revision snapshot), drop cleanly from addedItems
+      const everReleased = revisionState.history.some((h) =>
+        getSnapshotActiveItemIds(h.snapshot)?.has(item.id)
+      );
+      if (item.isManuallyAdded && !everReleased && !revisionState.released) {
+        setBomEdits((prev) => ({
+          ...prev,
+          addedItems: prev.addedItems.filter((a) => a.id !== item.id),
+          removedItemIds: prev.removedItemIds.filter((id) => id !== item.id),
+        }));
+        return;
+      }
+      setBomEdits((prev) => {
+        if (prev.removedItemIds.includes(item.id)) return prev;
+        return {
+          ...prev,
+          removedItemIds: [...prev.removedItemIds, item.id],
+        };
+      });
+    },
+    [revisionState.history, revisionState.released]
+  );
+
+  const handleRestoreItem = useCallback((itemId: string) => {
+    setBomEdits((prev) => ({
+      ...prev,
+      removedItemIds: prev.removedItemIds.filter((id) => id !== itemId),
+    }));
+  }, []);
+
   // --- Revisionssystem & Export-Metadaten ---
   const handleUpdateExportMeta = useCallback((patch: Partial<PersistedExportMeta>) => {
     setExportMeta((prev) => {
@@ -1410,11 +1555,6 @@ export function App() {
       return next;
     });
   }, []);
-
-  const activeRevisionBaseline = useMemo(
-    () => getActiveBaselineEntry(revisionState),
-    [revisionState]
-  );
 
   const liveRevisionSummary = useMemo(() => {
     if (!bom || !activeRevisionBaseline) {
@@ -1436,7 +1576,13 @@ export function App() {
     (initialRev: string, note: string) => {
       if (!bom) return;
       const revCode = initialRev.trim() || (revisionState.scheme === 'alphabetic' ? 'A' : '00');
-      const snapshot = createRevisionSnapshot(bom, includeDoc, beistellConfig, fastenerConfig);
+      const snapshot = createRevisionSnapshot(
+        bom,
+        includeDoc,
+        beistellConfig,
+        fastenerConfig,
+        bomEdits
+      );
       const entry: RevisionEntry = {
         id: `rev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         revision: revCode,
@@ -1444,15 +1590,24 @@ export function App() {
         note: note.trim() || 'Erstausgabe',
         snapshot,
       };
+      const initialLieferNumbering = updateLieferNumberingRegistry(
+        {},
+        bom,
+        beistellConfig,
+        includeDoc,
+        sortMode === 'numbering' ? 'category_asc' : sortMode,
+        false
+      );
       setRevisionState((prev) => ({
         ...prev,
         released: true,
         currentRevision: revCode,
         compareBaselineId: entry.id,
         history: [entry],
+        lieferNumbering: initialLieferNumbering,
       }));
     },
-    [bom, includeDoc, beistellConfig, fastenerConfig, revisionState.scheme]
+    [bom, includeDoc, beistellConfig, fastenerConfig, bomEdits, sortMode, revisionState.scheme]
   );
 
   const handleBumpRevision = useCallback(
@@ -1462,8 +1617,10 @@ export function App() {
         bom,
         includeDoc,
         beistellConfig,
-        fastenerConfig
+        fastenerConfig,
+        bomEdits
       );
+      const lieferSort = sortMode === 'numbering' ? 'category_asc' : sortMode;
       setRevisionState((prev) => {
         if (!prev.released) return prev;
         const nextRev = getNextRevisionCode(prev.currentRevision, prev.scheme);
@@ -1475,6 +1632,15 @@ export function App() {
           ? computeLiveRevisionSummary(bom, includeDoc, beistellConfig, latestEntry.snapshot)
               .totalChanged > 0
           : true;
+
+        const updatedLieferNumbering = updateLieferNumberingRegistry(
+          prev.lieferNumbering,
+          bom,
+          beistellConfig,
+          includeDoc,
+          lieferSort,
+          false
+        );
 
         if (!currentRevAlreadyInHistory && prev.currentRevision.trim()) {
           // Workflow B: user previously bumped e.g. 00 -> 01, then edited, now bumps 01 -> 02.
@@ -1491,6 +1657,7 @@ export function App() {
             currentRevision: nextRev,
             compareBaselineId: frozenCurrent.id,
             history: [...prev.history, frozenCurrent],
+            lieferNumbering: updatedLieferNumbering,
           };
         }
 
@@ -1509,6 +1676,7 @@ export function App() {
             currentRevision: nextRev,
             compareBaselineId: latestEntry ? latestEntry.id : newEntry.id,
             history: [...prev.history, newEntry],
+            lieferNumbering: updatedLieferNumbering,
           };
         }
 
@@ -1517,10 +1685,11 @@ export function App() {
           ...prev,
           currentRevision: nextRev,
           compareBaselineId: latestEntry ? latestEntry.id : prev.compareBaselineId,
+          lieferNumbering: updatedLieferNumbering,
         };
       });
     },
-    [bom, includeDoc, beistellConfig, fastenerConfig]
+    [bom, includeDoc, beistellConfig, fastenerConfig, bomEdits, sortMode]
   );
 
   const handleManualOverrideRevision = useCallback((manualRev: string) => {
@@ -1545,8 +1714,10 @@ export function App() {
       bom,
       includeDoc,
       beistellConfig,
-      fastenerConfig
+      fastenerConfig,
+      bomEdits
     );
+    const lieferSort = sortMode === 'numbering' ? 'category_asc' : sortMode;
     setRevisionState((prev) => {
       const revLabel =
         prev.currentRevision.trim() || (prev.scheme === 'alphabetic' ? 'A' : '00');
@@ -1557,15 +1728,24 @@ export function App() {
         note: 'Stand als neue Vergleichsbasis übernommen',
         snapshot: currentSnapshot,
       };
+      const updatedLieferNumbering = updateLieferNumberingRegistry(
+        prev.lieferNumbering,
+        bom,
+        beistellConfig,
+        includeDoc,
+        lieferSort,
+        false
+      );
       return {
         ...prev,
         released: true,
         currentRevision: revLabel,
         compareBaselineId: entry.id,
         history: [...prev.history, entry],
+        lieferNumbering: updatedLieferNumbering,
       };
     });
-  }, [bom, includeDoc, beistellConfig, fastenerConfig]);
+  }, [bom, includeDoc, beistellConfig, fastenerConfig, bomEdits, sortMode]);
 
   const handleResetRevisionSystem = useCallback(() => {
     setRevisionState(createInitialRevisionState());
@@ -1670,6 +1850,26 @@ export function App() {
                   {liveRevisionSummary.totalChanged} Änd.
                 </span>
               )}
+            </button>
+            <button
+              type="button"
+              className={`edit-mode-icon-btn ${editMode ? 'active' : ''}`}
+              onClick={() => {
+                setEditMode((prev) => {
+                  const next = !prev;
+                  if (next) setActiveTab('bom');
+                  return next;
+                });
+              }}
+              aria-pressed={editMode}
+              aria-label={editMode ? 'Bearbeitungsmodus beenden' : 'Bearbeitungsmodus aktivieren'}
+              title={
+                editMode
+                  ? 'Bearbeitungsmodus aktiv (Klicken zum Beenden)'
+                  : 'Bearbeitungsmodus aktivieren (Positionen hinzufügen, entfernen, Anzahl ändern)'
+              }
+            >
+              <Pencil size={15} />
             </button>
           </div>
         )}
@@ -2102,19 +2302,93 @@ export function App() {
 
           {/* Active View Content */}
           {activeTab === 'bom' && (
-            <BomTreeTable
-              rows={flattenedRows}
-              beistellConfig={beistellConfig}
-              partOccurrenceCounts={partOccurrenceCounts}
-              beistellAssignScope={beistellAssignScope}
-              onToggleExpand={handleToggleExpand}
-              onToggleBeistellteil={handleToggleBeistellFromTable}
-              onTogglePhantomPart={handleTogglePhantomPart}
-              onAssignBuyer={handleAssignBuyerFromTable}
-              onAssignCategory={handleAssignCategoryFromTable}
-              onUpdateItemNote={handleUpdateNoteFromBomTable}
-              extraHeaders={bom.extraHeaders}
-            />
+            <>
+              {editMode && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div className="edit-mode-banner">
+                    <div className="edit-mode-banner-left">
+                      <Pencil size={15} />
+                      <strong>Bearbeitungsmodus aktiv:</strong>
+                      <span>
+                        Mengen direkt anpassen (mit Reset auf Originalwert), Positionen hinten
+                        anhängen oder entfernen.
+                      </span>
+                    </div>
+                    <div className="edit-mode-banner-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => setAddPositionDialog({ open: true, parentItem: null })}
+                      >
+                        <Plus size={14} />
+                        Position hinten anhängen (Ebene 1)
+                      </button>
+                      {Object.keys(bomEdits.quantityOverrides).length > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={handleResetAllQuantities}
+                          title="Alle manuell geänderten Mengen auf die ursprünglich importierten Excel-Werte zurücksetzen"
+                        >
+                          <RotateCcw size={13} />
+                          Alle Mengen zurücksetzen ({Object.keys(bomEdits.quantityOverrides).length})
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => setEditMode(false)}
+                      >
+                        Beenden
+                      </button>
+                    </div>
+                  </div>
+                  {removedItemsOverview.length > 0 && (
+                    <div className="removed-restore-bar">
+                      <strong>Entfernte Positionen ({removedItemsOverview.length}):</strong>
+                      {removedItemsOverview.map((rm) => (
+                        <button
+                          key={rm.id}
+                          type="button"
+                          className="removed-restore-chip"
+                          onClick={() => handleRestoreItem(rm.id)}
+                          title={`Position ${rm.objekt} (${rm.bezeichnung1 || rm.bauteilnummer}) wiederherstellen`}
+                        >
+                          <Undo2 size={11} />
+                          <span>
+                            {rm.objekt}
+                            {rm.bauteilnummer ? ` · ${rm.bauteilnummer}` : ''}
+                            {rm.bezeichnung1 ? ` (${rm.bezeichnung1})` : ''}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <BomTreeTable
+                rows={flattenedRows}
+                beistellConfig={beistellConfig}
+                partOccurrenceCounts={partOccurrenceCounts}
+                beistellAssignScope={beistellAssignScope}
+                onToggleExpand={handleToggleExpand}
+                onToggleBeistellteil={handleToggleBeistellFromTable}
+                onTogglePhantomPart={handleTogglePhantomPart}
+                onAssignBuyer={handleAssignBuyerFromTable}
+                onAssignCategory={handleAssignCategoryFromTable}
+                onUpdateItemNote={handleUpdateNoteFromBomTable}
+                extraHeaders={bom.extraHeaders}
+                editMode={editMode}
+                onChangeItemQuantity={handleChangeItemQuantity}
+                onResetItemQuantity={handleResetItemQuantity}
+                onRequestAppendChild={(parentItem) =>
+                  setAddPositionDialog({ open: true, parentItem })
+                }
+                onRemoveItem={handleRemoveItem}
+                onRestoreItem={handleRestoreItem}
+              />
+            </>
           )}
 
           {activeTab === 'beistell_aggregated' && (
@@ -2335,6 +2609,19 @@ export function App() {
           onFreezeCurrentAsBaseline={handleFreezeCurrentAsBaseline}
           onResetRevisionSystem={handleResetRevisionSystem}
           onClose={() => setShowRevisionModal(false)}
+        />
+      )}
+
+      {rawBom && addPositionDialog.open && (
+        <AddBomPositionModal
+          nextObjekt={getNextAppendObjekt(
+            rawBom,
+            bomEdits,
+            addPositionDialog.parentItem?.id ?? null
+          )}
+          parentItem={addPositionDialog.parentItem}
+          onAdd={handleAddPosition}
+          onClose={() => setAddPositionDialog({ open: false, parentItem: null })}
         />
       )}
 

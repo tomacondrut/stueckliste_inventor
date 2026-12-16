@@ -599,6 +599,7 @@ export function isEffectiveBeistellteil(
   config: BeistellteilConfig,
   includeDoc: boolean
 ): boolean {
+  if (item.removalStatus === 'strikethrough') return false;
   if (!includeDoc && item.isDoc) return false;
   if (item.totalAnzahl <= 0) return false;
   if (!isItemBeistellteil(item, config)) return false;
@@ -626,6 +627,7 @@ export function getPhantomContainedParts(
     for (const cid of parent.childrenIds) {
       const child = bom.byId[cid];
       if (!child) continue;
+      if (child.removalStatus === 'strikethrough') continue;
       if (!includeDoc && child.isDoc) continue;
       if (child.totalAnzahl <= 0) continue;
 
@@ -969,7 +971,10 @@ export function buildFlattenedTree(
       const visChildren = item.childrenIds.filter((cid) => visibleIds.has(cid));
       const hasVisChildren = visChildren.length > 0;
       const isExpanded = hasVisChildren && (autoExpandAll || expandedIds.has(id));
-      const directBeistell = item.totalAnzahl > 0 && isItemBeistellteil(item, beistellConfig);
+      const directBeistell =
+        item.removalStatus !== 'strikethrough' &&
+        item.totalAnzahl > 0 &&
+        isItemBeistellteil(item, beistellConfig);
       const effectiveBeistell = directBeistell && coveringAncestor === null;
 
       rows.push({
@@ -1114,6 +1119,7 @@ export function buildAggregatedBeistellteile(
 
   // First pass: collect effective (counted) Beistellteile and record any subsumed occurrences
   for (const item of bom.items) {
+    if (item.removalStatus === 'strikethrough') continue;
     if (!includeDoc && item.isDoc) continue;
     if (item.totalAnzahl <= 0) continue;
 
@@ -1285,6 +1291,7 @@ export function buildBeistellteileByAssembly(
   >();
 
   for (const item of bom.items) {
+    if (item.removalStatus === 'strikethrough') continue;
     if (item.totalAnzahl <= 0) continue;
     if (!isEffectiveBeistellteil(item, bom, beistellConfig, includeDoc)) continue;
 
@@ -1505,12 +1512,13 @@ export function buildLieferabstimmungGroups(
   const supplierMap = new Map<string, Map<string, LieferabstimmungItem>>();
 
   for (const item of bom.items) {
+    if (item.removalStatus === 'strikethrough') continue;
     if (!includeDoc && item.isDoc) continue;
     if (item.totalAnzahl <= 0) continue;
 
     const hasVisibleChildren = item.childrenIds.some((cid) => {
       const c = bom.byId[cid];
-      return c && (includeDoc || !c.isDoc);
+      return c && c.removalStatus !== 'strikethrough' && (includeDoc || !c.isDoc);
     });
 
     const isPhantom = hasVisibleChildren && isItemPhantomAssembly(item, beistellConfig);
@@ -1768,6 +1776,7 @@ export function getFastenerCandidateParts(
   const map = new Map<string, FastenerCandidatePart>();
 
   for (const item of bom.items) {
+    if (item.removalStatus === 'strikethrough') continue;
     if (!includeDoc && item.isDoc) continue;
     if (item.totalAnzahl <= 0) continue;
     const key = getPartGroupKey(item);
@@ -1827,6 +1836,7 @@ export function buildAggregatedFasteners(
   const map = new Map<string, AggregatedFastener>();
 
   for (const item of bom.items) {
+    if (item.removalStatus === 'strikethrough') continue;
     if (!includeDoc && item.isDoc) continue;
     if (item.totalAnzahl <= 0) continue;
     const key = getPartGroupKey(item);

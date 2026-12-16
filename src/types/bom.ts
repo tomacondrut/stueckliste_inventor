@@ -8,6 +8,18 @@ export interface BomItem {
   bauteilnummer: string;
   anzahl: number;
   anzahlRaw: string;
+  /** Original imported quantity (before any Edit-Mode override); always preserved for one-click reset */
+  originalAnzahl?: number;
+  /** True when user overrode `anzahl` in Edit Mode */
+  isQuantityModified?: boolean;
+  /** True when user appended this position manually in Edit Mode */
+  isManuallyAdded?: boolean;
+  /**
+   * Revision-aware removal status:
+   * - 'active' (default): active BOM position
+   * - 'strikethrough': removed in current revision (present in baseline) -> shown struck-through in Gesamtstückliste & exports, excluded from totals
+   */
+  removalStatus?: 'active' | 'strikethrough';
   totalAnzahl: number;
   bezeichnung1: string;
   bezeichnung2: string;
@@ -115,6 +127,40 @@ export interface BeistellteilConfig {
   allowDoubleCounting?: boolean;
 }
 
+export interface AddedBomItemSpec {
+  id: string;
+  objekt: string;
+  parentId: string | null;
+  bauteilnummer: string;
+  anzahl: number;
+  originalAnzahl: number;
+  bezeichnung1: string;
+  bezeichnung2: string;
+  beschreibung: string;
+  extraColumns?: Record<string, string>;
+}
+
+export interface BomEdits {
+  /** Quantity overrides keyed by item.id */
+  quantityOverrides: Record<string, number>;
+  /** Item IDs explicitly removed by the user (children inherit removal automatically) */
+  removedItemIds: string[];
+  /** Newly appended items (always appended at the end of root or of a parent assembly) */
+  addedItems: AddedBomItemSpec[];
+}
+
+export interface LieferNumberingEntry {
+  posNumber: number;
+  partKey: string;
+  /** False once this slot was removed in a finalized revision (number stays permanently reserved/skipped) */
+  active?: boolean;
+}
+
+export interface SupplierLieferNumbering {
+  nextPos: number;
+  entries: LieferNumberingEntry[];
+}
+
 export type RevisionScheme = 'numeric' | 'alphabetic';
 
 export interface CompactBomRow {
@@ -136,6 +182,7 @@ export interface RevisionSnapshot {
   includeDoc: boolean;
   beistellConfig: BeistellteilConfig;
   fastenerConfig: FastenerConfig;
+  bomEdits?: BomEdits;
 }
 
 export interface RevisionEntry {
@@ -152,6 +199,8 @@ export interface RevisionState {
   currentRevision: string;
   compareBaselineId: string | null;
   history: RevisionEntry[];
+  /** Stable per-supplier position numbering registry for Lieferabstimmung (keyed by buyerId or UNASSIGNED_BUYER_ID) */
+  lieferNumbering?: Record<string, SupplierLieferNumbering>;
 }
 
 export interface PersistedExportMeta {
@@ -167,8 +216,10 @@ export interface DiffSegment {
 }
 
 export interface RowDiffInfo {
-  status: 'unchanged' | 'added' | 'modified';
+  status: 'unchanged' | 'added' | 'modified' | 'removed';
   rowChanged: boolean;
+  /** True when the row was removed in the current revision and should be rendered struck-through in red */
+  strikethrough?: boolean;
   /** Per-column diff info (same index as row cells) */
   cells: {
     changed: boolean;

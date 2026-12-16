@@ -31,6 +31,7 @@ import {
 } from './bomParser';
 import {
   buildExportFileName,
+  buildRevisionAwareLieferabstimmung,
   computeTableRowsDiff,
   createInitialRevisionState,
   formatRevisionDisplay,
@@ -75,6 +76,16 @@ function applyExcelCellDiff(
 ): void {
   if (!rowDiff || !rowDiff.rowChanged) return;
   cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLOR.revYellow } };
+
+  if (rowDiff.strikethrough) {
+    cell.font = {
+      ...baseFont,
+      bold: true,
+      strike: true,
+      color: { argb: COLOR.revRed },
+    };
+    return;
+  }
 
   const cDiff = rowDiff.cells[colIdx];
   if (!cDiff || !cDiff.changed) return;
@@ -496,6 +507,7 @@ export async function buildSupplierExcelWorkbook(
     const showLoc = options.includeInstallationLocation;
     const combinedCols: DataColumnSpec[] = [
       { header: 'Einkäufer', minWidth: 20, maxWidth: 30, bold: true },
+      { header: 'Pos.', minWidth: 6, maxWidth: 9, align: 'center', isNumeric: true },
       { header: 'Kategorie', minWidth: 18, maxWidth: 28, bold: true },
       { header: 'Art.nr.', minWidth: 11, maxWidth: 18, bold: true },
       { header: 'Bez. 1', minWidth: 22, maxWidth: 36, wrap: true },
@@ -523,20 +535,29 @@ export async function buildSupplierExcelWorkbook(
       COLOR.anthrazit
     );
 
-    // Precompute baseline maps for Lieferabstimmung diffing
+    // Precompute baseline groups & revision-aware stable-numbered Lieferabstimmung
+    const baseLieferGroupsForExcel =
+      baselineBom && baselineBeistell
+        ? buildLieferabstimmungGroups(
+            baselineBom,
+            baselineBeistell,
+            baselineIncludeDoc,
+            effectiveListSort,
+            options.lieferabstimmungExplodeAssemblies,
+            options.selectedBuyerIds,
+            options.selectedCategoryIds
+          )
+        : null;
+    const revLieferGroups = buildRevisionAwareLieferabstimmung(
+      lieferabstimmungGroups,
+      baseLieferGroupsForExcel,
+      revState
+    );
+
     const baseLieferCombinedMap = new Map<string, string[]>();
     const baseLieferBySupMap = new Map<string, Map<string, string[]>>();
-    if (baselineBom && baselineBeistell) {
-      const baseGroups = buildLieferabstimmungGroups(
-        baselineBom,
-        baselineBeistell,
-        baselineIncludeDoc,
-        effectiveListSort,
-        options.lieferabstimmungExplodeAssemblies,
-        options.selectedBuyerIds,
-        options.selectedCategoryIds
-      );
-      for (const bg of baseGroups) {
+    if (baseLieferGroupsForExcel && baselineBeistell) {
+      for (const bg of baseLieferGroupsForExcel) {
         const supKey = bg.buyerId ?? UNASSIGNED_BUYER_ID;
         const perSup = new Map<string, string[]>();
         bg.items.forEach((it, idx) => {
@@ -551,6 +572,7 @@ export async function buildSupplierExcelWorkbook(
             : null;
           const combCells = [
             bg.buyerName,
+            String(idx + 1),
             cat ? cat.name : 'Ohne Kategorie',
             it.bauteilnummer || '-',
             bez1Label,
@@ -588,26 +610,35 @@ export async function buildSupplierExcelWorkbook(
       values: (string | number)[];
       buyerArgb: string;
       catArgb: string;
+      status: 'unchanged' | 'added' | 'modified' | 'removed';
     }[] = [];
 
-    for (const group of lieferabstimmungGroups) {
-      const supKey = group.buyerId ?? UNASSIGNED_BUYER_ID;
+    for (const group of revLieferGroups) {
+      const supKey = group.supplierKey;
       const buyerArgb = hexToArgb(group.buyerColor, COLOR.anthrazit);
-      for (const it of group.items) {
-        const cat = getCategoryById(ctx.beistellConfig, it.categoryId);
+      for (const rowSpec of group.rows) {
+        const it = rowSpec.item;
+        const isRemoved = rowSpec.status === 'removed';
+        const cfgForRow =
+          isRemoved && baselineBeistell ? baselineBeistell : ctx.beistellConfig;
+        const cat = getCategoryById(cfgForRow, it.categoryId);
         const catArgb = hexToArgb(cat?.color, COLOR.muted);
         const bez1Label = it.isAssembly
           ? `${it.bezeichnung1 || '-'} [Komplett-BG]`
           : it.bezeichnung1 || '-';
 
+        // Removed rows store quantity as text so Excel SUBTOTAL(9, ...) does not count them!
+        const qtyCellVal: string | number = isRemoved ? String(it.totalAnzahl) : it.totalAnzahl;
+
         const values: (string | number)[] = [
           group.buyerName,
+          rowSpec.posNumber,
           cat ? cat.name : 'Ohne Kategorie',
           it.bauteilnummer || '-',
           bez1Label,
           it.bezeichnung2 || '',
           it.beschreibung || '',
-          it.totalAnzahl,
+          qtyCellVal,
         ];
         if (showLoc) {
           values.push(
@@ -617,16 +648,30 @@ export async function buildSupplierExcelWorkbook(
           );
         }
         values.push(it.note || '', '');
-        sumCombined = roundQty(sumCombined + it.totalAnzahl);
-        combEntries.push({ key: `${supKey}::${it.key}`, values, buyerArgb, catArgb });
+        if (!isRemoved) {
+          sumCombined = roundQty(sumCombined + it.totalAnzahl);
+        }
+        combEntries.push({
+          key: `${supKey}::${it.key}`,
+          values,
+          buyerArgb,
+          catArgb,
+          status: rowSpec.status,
+        });
       }
     }
 
     const combRowDiffs = computeTableRowsDiff(
       baselineBom ? baseLieferCombinedMap : null,
-      combEntries.map((e) => ({ key: e.key, cells: e.values.map(String) })),
-      new Set([combinedCols.length - 1]),
-      new Set([2, 6])
+      combEntries.map((e) => ({
+        key: e.key,
+        cells: e.values.map(String),
+        forceRemoved: e.status === 'removed',
+        forceAdded: e.status === 'added',
+      })),
+      new Set([1, combinedCols.length - 1]),
+      new Set([3, 7]),
+      true
     );
 
     combEntries.forEach((entry, eIdx) => {
@@ -655,31 +700,31 @@ export async function buildSupplierExcelWorkbook(
             argb:
               cIdx === 0
                 ? entry.buyerArgb
-                : cIdx === 1
+                : cIdx === 2
                   ? entry.catArgb
-                  : cIdx === 6
+                  : cIdx === 7
                     ? COLOR.petrolDark
                     : COLOR.anthrazit,
           },
         };
         cell.font = baseFont;
         if (colSpec.isNumeric && typeof v === 'number') {
-          cell.numFmt = qtyNumFmt(v);
+          cell.numFmt = cIdx === 1 ? '0' : qtyNumFmt(v);
         }
         applyExcelCellDiff(cell, v, rDiff, cIdx, baseFont);
       });
     });
 
     finalizeStyledDataSheet(wsComb, hdrComb, rIdx, combinedCols, [
-      { colIdx1Based: 7, cachedSum: sumCombined, labelColIdx1Based: 6 },
+      { colIdx1Based: 8, cachedSum: sumCombined, labelColIdx1Based: 7 },
     ]);
     createdSheetsMeta.push({
       name: sheetNameComb,
-      desc: `Alle Positionen der Lieferabstimmung (${lieferabstimmungGroups.length} Lieferanten)`,
+      desc: `Alle Positionen der Lieferabstimmung (${revLieferGroups.length} Lieferanten)`,
     });
 
-    // Separate color-tabbed sheet per supplier
-    lieferabstimmungGroups.forEach((group, gIdx) => {
+    // Separate color-tabbed sheet per supplier (stable Pos. numbers, bottom-append, 2-stage strikethrough!)
+    revLieferGroups.forEach((group, gIdx) => {
       const buyerArgb = hexToArgb(group.buyerColor, COLOR.petrol);
       const supCols: DataColumnSpec[] = [
         { header: 'Pos.', minWidth: 6, maxWidth: 9, align: 'center', isNumeric: true },
@@ -714,21 +759,28 @@ export async function buildSupplierExcelWorkbook(
       let sumSup = 0;
       const estWidthsSup = supCols.map((c) => c.maxWidth ?? 26);
 
-      const supRowsData = group.items.map((it, idx) => {
-        const cat = getCategoryById(ctx.beistellConfig, it.categoryId);
+      const supRowsData = group.rows.map((rowSpec) => {
+        const it = rowSpec.item;
+        const isRemoved = rowSpec.status === 'removed';
+        const cfgForRow =
+          isRemoved && baselineBeistell ? baselineBeistell : ctx.beistellConfig;
+        const cat = getCategoryById(cfgForRow, it.categoryId);
         const catArgb = hexToArgb(cat?.color, COLOR.muted);
         const bez1Label = it.isAssembly
           ? `${it.bezeichnung1 || '-'} [Komplett-BG]`
           : it.bezeichnung1 || '-';
 
+        // Removed rows store quantity as text so Excel SUBTOTAL(9, ...) does not count them!
+        const qtyCellVal: string | number = isRemoved ? String(it.totalAnzahl) : it.totalAnzahl;
+
         const values: (string | number)[] = [
-          idx + 1,
+          rowSpec.posNumber,
           cat ? cat.name : 'Ohne Kategorie',
           it.bauteilnummer || '-',
           bez1Label,
           it.bezeichnung2 || '',
           it.beschreibung || '',
-          it.totalAnzahl,
+          qtyCellVal,
         ];
         if (showLoc) {
           values.push(
@@ -738,19 +790,27 @@ export async function buildSupplierExcelWorkbook(
           );
         }
         values.push(it.note || '', '');
-        sumSup = roundQty(sumSup + it.totalAnzahl);
-        return { key: it.key, values, catArgb };
+        if (!isRemoved) {
+          sumSup = roundQty(sumSup + it.totalAnzahl);
+        }
+        return { key: it.key, values, catArgb, status: rowSpec.status };
       });
 
-      const supKey = group.buyerId ?? UNASSIGNED_BUYER_ID;
+      const supKey = group.supplierKey;
       const supBaseMap = baselineBom
         ? (baseLieferBySupMap.get(supKey) ?? new Map<string, string[]>())
         : null;
       const supRowDiffs = computeTableRowsDiff(
         supBaseMap,
-        supRowsData.map((r) => ({ key: r.key, cells: r.values.map(String) })),
+        supRowsData.map((r) => ({
+          key: r.key,
+          cells: r.values.map(String),
+          forceRemoved: r.status === 'removed',
+          forceAdded: r.status === 'added',
+        })),
         new Set([0, supCols.length - 1]),
-        new Set([2, 6])
+        new Set([2, 6]),
+        true
       );
 
       supRowsData.forEach((rd, idx) => {
@@ -1373,17 +1433,20 @@ export async function buildSupplierExcelWorkbook(
       const cat = isB ? getCategoryById(srcCfg, getItemCategoryId(r.item, srcCfg)) : null;
       const isPhantomRow =
         isB && r.hasVisibleChildren && isItemPhantomAssembly(r.item, srcCfg);
-      const status = isB
-        ? isPhantomRow
-          ? 'PHANTOM-BG'
-          : r.hasVisibleChildren
-            ? 'BEISTELL-BG'
-            : 'BEISTELLTEIL'
-        : isCovered
-          ? `in BG ${r.coveredByBeistellAncestor!.objekt}`
-          : r.hasBeistellteilDescendant
-            ? 'enthält BT'
-            : '';
+      const isRemovedRow = r.item.removalStatus === 'strikethrough';
+      const status = isRemovedRow
+        ? 'ENTFERNT'
+        : isB
+          ? isPhantomRow
+            ? 'PHANTOM-BG'
+            : r.hasVisibleChildren
+              ? 'BEISTELL-BG'
+              : 'BEISTELLTEIL'
+          : isCovered
+            ? `in BG ${r.coveredByBeistellAncestor!.objekt}`
+            : r.hasBeistellteilDescendant
+              ? 'enthält BT'
+              : '';
       const baseNote = getBeistellteilNote(r.item, srcCfg);
       const phantomNote = isPhantomRow
         ? formatPhantomContainedPartsText(
@@ -1395,8 +1458,8 @@ export async function buildSupplierExcelWorkbook(
         `${indent}${r.item.objekt}`,
         r.item.depth,
         r.item.bauteilnummer || '-',
-        r.item.anzahl,
-        r.item.totalAnzahl,
+        isRemovedRow ? String(r.item.anzahl) : r.item.anzahl,
+        isRemovedRow ? String(r.item.totalAnzahl) : r.item.totalAnzahl,
         r.item.bezeichnung1 || '',
         r.item.bezeichnung2 || '',
         r.item.beschreibung || '',
@@ -1448,9 +1511,14 @@ export async function buildSupplierExcelWorkbook(
     }));
     const bomRowDiffs = computeTableRowsDiff(
       baseBomMap,
-      currBomRows.map((x) => ({ key: x.r.item.id, cells: x.values.map(String) })),
+      currBomRows.map((x) => ({
+        key: x.r.item.id,
+        cells: x.values.map(String),
+        forceRemoved: x.r.item.removalStatus === 'strikethrough',
+      })),
       new Set(),
-      new Set([0, 1, 2, 3, 4])
+      new Set([0, 1, 2, 3, 4]),
+      true
     );
 
     currBomRows.forEach(({ r, values }, idx) => {

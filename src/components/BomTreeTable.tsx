@@ -8,6 +8,9 @@ import {
   Layers,
   RotateCcw,
   GitFork,
+  Plus,
+  Trash2,
+  Undo2,
 } from 'lucide-react';
 import type { BeistellteilConfig, BomItem } from '../types/bom';
 import type { FlattenedTreeRow } from '../utils/bomParser';
@@ -35,6 +38,12 @@ interface BomTreeTableProps {
   onAssignCategory: (item: BomItem, categoryId: string | null) => void;
   onUpdateItemNote: (item: BomItem, note: string) => void;
   extraHeaders: string[];
+  editMode: boolean;
+  onChangeItemQuantity: (item: BomItem, newQty: number) => void;
+  onResetItemQuantity: (item: BomItem) => void;
+  onRequestAppendChild: (parentItem: BomItem) => void;
+  onRemoveItem: (item: BomItem) => void;
+  onRestoreItem: (itemId: string) => void;
 }
 
 interface BomRowProps {
@@ -49,6 +58,12 @@ interface BomRowProps {
   onAssignCategory: (item: BomItem, categoryId: string | null) => void;
   onUpdateItemNote: (item: BomItem, note: string) => void;
   extraHeaders: string[];
+  editMode: boolean;
+  onChangeItemQuantity: (item: BomItem, newQty: number) => void;
+  onResetItemQuantity: (item: BomItem) => void;
+  onRequestAppendChild: (parentItem: BomItem) => void;
+  onRemoveItem: (item: BomItem) => void;
+  onRestoreItem: (itemId: string) => void;
 }
 
 const BomRow = React.memo<BomRowProps>(
@@ -64,8 +79,15 @@ const BomRow = React.memo<BomRowProps>(
     onAssignCategory,
     onUpdateItemNote,
     extraHeaders,
+    editMode,
+    onChangeItemQuantity,
+    onResetItemQuantity,
+    onRequestAppendChild,
+    onRemoveItem,
+    onRestoreItem,
   }) => {
     const { item } = row;
+    const isRemovedRow = item.removalStatus === 'strikethrough';
     const indentSteps = Math.max(0, item.depth - 1);
     const assignedBuyerId = row.isBeistellteil ? getItemBuyerId(item, beistellConfig) : null;
     const assignedBuyer = getBuyerById(beistellConfig, assignedBuyerId);
@@ -78,8 +100,10 @@ const BomRow = React.memo<BomRowProps>(
     const rowClasses = [
       item.depth === 1 ? 'row-depth-1' : '',
       row.isContextOnly ? 'row-context-only' : '',
-      row.isBeistellteil ? 'row-beistellteil' : '',
-      row.coveredByBeistellAncestor ? 'row-inside-beistell' : '',
+      isRemovedRow ? 'row-removed-strikethrough' : '',
+      !isRemovedRow && row.isBeistellteil ? 'row-beistellteil' : '',
+      !isRemovedRow && row.coveredByBeistellAncestor ? 'row-inside-beistell' : '',
+      !isRemovedRow && item.isManuallyAdded ? 'row-manually-added' : '',
     ]
       .filter(Boolean)
       .join(' ');
@@ -132,6 +156,19 @@ const BomRow = React.memo<BomRowProps>(
                 BT
               </span>
             )}
+            {item.isManuallyAdded && !isRemovedRow && (
+              <span className="manual-added-pill" title="Manuell im Bearbeitungsmodus hinzugefügt">
+                NEU
+              </span>
+            )}
+            {isRemovedRow && (
+              <span
+                className="removed-rev-pill"
+                title="In dieser Revision entfernt (entfällt ab Folgerevision unter Beibehaltung der Nummerierung)"
+              >
+                ENTFERNT
+              </span>
+            )}
           </div>
         </td>
         <td>
@@ -145,8 +182,54 @@ const BomRow = React.memo<BomRowProps>(
             <span className="no-art-badge">ohne Artikelnr.</span>
           )}
         </td>
-        <td className="qty-cell qty-sub" title="Menge innerhalb der übergeordneten Baugruppe">
-          {formatQty(item.anzahl)}
+        <td
+          className="qty-cell qty-sub"
+          title={
+            item.isQuantityModified
+              ? `Geändert (ursprünglich importiert: ${formatQty(item.originalAnzahl ?? item.anzahl)})`
+              : 'Menge innerhalb der übergeordneten Baugruppe'
+          }
+        >
+          {editMode && !isRemovedRow ? (
+            <div className="qty-edit-wrap">
+              <input
+                type="number"
+                className={`qty-inline-input ${item.isQuantityModified ? 'modified' : ''}`}
+                min={0}
+                step="any"
+                value={item.anzahl}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (Number.isFinite(val) && val >= 0) {
+                    onChangeItemQuantity(item, val);
+                  }
+                }}
+              />
+              {item.isQuantityModified && (
+                <button
+                  type="button"
+                  className="qty-reset-btn"
+                  onClick={() => onResetItemQuantity(item)}
+                  title={`Auf ursprünglich importierten Wert (${formatQty(item.originalAnzahl ?? item.anzahl)}) zurücksetzen`}
+                  aria-label="Ursprüngliche Anzahl wiederherstellen"
+                >
+                  <RotateCcw size={11} />
+                </button>
+              )}
+            </div>
+          ) : (
+            <span className={item.isQuantityModified ? 'qty-modified-text' : undefined}>
+              {formatQty(item.anzahl)}
+              {item.isQuantityModified && (
+                <span
+                  className="qty-orig-hint"
+                  title={`Ursprünglich importiert: ${formatQty(item.originalAnzahl ?? item.anzahl)}`}
+                >
+                  ({formatQty(item.originalAnzahl ?? item.anzahl)})
+                </span>
+              )}
+            </span>
+          )}
         </td>
         <td
           className="qty-cell qty-total"
@@ -163,7 +246,9 @@ const BomRow = React.memo<BomRowProps>(
           </td>
         ))}
         <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-          {row.coveredByBeistellAncestor ? (
+          {isRemovedRow ? (
+            <span className="removed-rev-pill">ENTFERNT</span>
+          ) : row.coveredByBeistellAncestor ? (
             <span
               className={`covered-beistell-badge ${row.isDirectlyMarkedBeistellteil ? 'also-separate' : ''}`}
               title={
@@ -268,15 +353,52 @@ const BomRow = React.memo<BomRowProps>(
           ) : null}
         </td>
         <td>
-          <input
-            type="text"
-            className="note-inline-input"
-            style={{ minWidth: 90 }}
-            placeholder="Hinweis…"
-            value={noteValue}
-            onChange={(e) => onUpdateItemNote(item, e.target.value)}
-          />
+          {!isRemovedRow && (
+            <input
+              type="text"
+              className="note-inline-input"
+              style={{ minWidth: 90 }}
+              placeholder="Hinweis…"
+              value={noteValue}
+              onChange={(e) => onUpdateItemNote(item, e.target.value)}
+            />
+          )}
         </td>
+        {editMode && (
+          <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
+            <div className="edit-row-actions">
+              {isRemovedRow ? (
+                <button
+                  type="button"
+                  className="row-action-btn restore"
+                  onClick={() => onRestoreItem(item.id)}
+                  title={`Position ${item.objekt} wiederherstellen`}
+                >
+                  <Undo2 size={13} />
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="row-action-btn add"
+                    onClick={() => onRequestAppendChild(item)}
+                    title={`Unterposition hinten an ${item.objekt} anhängen`}
+                  >
+                    <Plus size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="row-action-btn remove"
+                    onClick={() => onRemoveItem(item)}
+                    title={`Position ${item.objekt} entfernen (Nummerierung bleibt erhalten)`}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </>
+              )}
+            </div>
+          </td>
+        )}
       </tr>
     );
   }
@@ -296,12 +418,18 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
   onAssignCategory,
   onUpdateItemNote,
   extraHeaders,
+  editMode,
+  onChangeItemQuantity,
+  onResetItemQuantity,
+  onRequestAppendChild,
+  onRemoveItem,
+  onRestoreItem,
 }) => {
   const columns: ColumnDef[] = useMemo(
     () => [
       { id: 'objekt', defaultWidth: 185, minWidth: 100 },
       { id: 'bauteilnummer', defaultWidth: 92, minWidth: 72 },
-      { id: 'anzahl', defaultWidth: 58, minWidth: 48 },
+      { id: 'anzahl', defaultWidth: editMode ? 96 : 58, minWidth: editMode ? 80 : 48 },
       { id: 'gesamt', defaultWidth: 64, minWidth: 52 },
       { id: 'bez1', defaultWidth: 175, minWidth: 90 },
       { id: 'bez2', defaultWidth: 155, minWidth: 85 },
@@ -311,8 +439,9 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
       { id: 'buyer', defaultWidth: 140, minWidth: 95 },
       { id: 'category', defaultWidth: 135, minWidth: 95 },
       { id: 'note', defaultWidth: 145, minWidth: 90 },
+      ...(editMode ? [{ id: 'edit_actions', defaultWidth: 74, minWidth: 66 }] : []),
     ],
-    [extraHeaders]
+    [extraHeaders, editMode]
   );
 
   const { getWidth, startResize, resetColumn, resetAllColumns, totalWidth } = useColumnWidths(
@@ -454,6 +583,18 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
               >
                 Hinweis
               </ResizableTh>
+              {editMode && (
+                <ResizableTh
+                  colId="edit_actions"
+                  width={getWidth('edit_actions')}
+                  onStartResize={startResize}
+                  onResetColumn={resetColumn}
+                  style={{ textAlign: 'center' }}
+                  title="Position anhängen oder entfernen"
+                >
+                  Edit
+                </ResizableTh>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -473,6 +614,12 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
                 onAssignCategory={onAssignCategory}
                 onUpdateItemNote={onUpdateItemNote}
                 extraHeaders={extraHeaders}
+                editMode={editMode}
+                onChangeItemQuantity={onChangeItemQuantity}
+                onResetItemQuantity={onResetItemQuantity}
+                onRequestAppendChild={onRequestAppendChild}
+                onRemoveItem={onRemoveItem}
+                onRestoreItem={onRestoreItem}
               />
             ))}
           </tbody>
