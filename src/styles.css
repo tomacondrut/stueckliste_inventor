@@ -89,13 +89,89 @@ textarea {
   background: #ffffff;
   color: var(--stag-anthrazit);
   padding: 10px 22px;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
+  gap: 14px;
   border-bottom: 3px solid var(--stag-petrol);
   box-shadow: 0 2px 8px rgba(24, 23, 22, 0.05);
+}
+
+.header-center-zone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.revision-header-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 15px;
+  border-radius: 999px;
+  border: 1.5px solid #d97706;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(24, 23, 22, 0.06);
+}
+
+.revision-header-btn:hover {
+  background: #fef3c7;
+  border-color: #b45309;
+  color: #78350f;
+}
+
+.revision-header-btn.released {
+  border-color: var(--stag-petrol);
+  background: #e6f5f4;
+  color: #006e6c;
+}
+
+.revision-header-btn.released:hover {
+  background: #d1eeec;
+}
+
+.revision-header-btn.released.has-changes {
+  border-color: #ca8a04;
+  background: #fef9c3;
+  color: #854d0e;
+}
+
+.revision-diff-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 1120px) {
+  .app-header {
+    grid-template-columns: 1fr;
+    justify-items: stretch;
+  }
+  .header-center-zone {
+    justify-content: center;
+  }
+  .header-actions {
+    justify-content: flex-start;
+  }
 }
 
 .brand-group {

@@ -6,6 +6,7 @@ import type {
   AssemblyBeistellGroup,
   LieferabstimmungSupplierGroup,
   PdfExportOptions,
+  RowDiffInfo,
 } from '../types/bom';
 import {
   UNASSIGNED_BUYER_ID,
@@ -25,8 +26,17 @@ import {
   getItemCategoryId,
   getPhantomContainedParts,
   isItemPhantomAssembly,
+  normalizeBeistellConfig,
   roundQty,
 } from './bomParser';
+import {
+  buildExportFileName,
+  computeTableRowsDiff,
+  createInitialRevisionState,
+  formatRevisionDisplay,
+  getActiveBaselineEntry,
+  reconstructBomFromSnapshot,
+} from './revisionDiff';
 import type { PdfExportContext } from './pdfExporter';
 
 // --- STAG Corporate Identity ARGB Palette ---
@@ -52,7 +62,42 @@ const COLOR = {
   phantomText: 'FF6B7280',
   phantomBg: 'FFF3F4F6',
   sumBg: 'FFE6F5F4',
+  revYellow: 'FFFFF59D',
+  revRed: 'FFDC2626',
 };
+
+function applyExcelCellDiff(
+  cell: ExcelJS.Cell,
+  rawVal: string | number,
+  rowDiff: RowDiffInfo | undefined,
+  colIdx: number,
+  baseFont: Partial<ExcelJS.Font>
+): void {
+  if (!rowDiff || !rowDiff.rowChanged) return;
+  cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLOR.revYellow } };
+
+  const cDiff = rowDiff.cells[colIdx];
+  if (!cDiff || !cDiff.changed) return;
+
+  if (typeof rawVal === 'number' || cDiff.allChanged) {
+    cell.font = {
+      ...baseFont,
+      bold: true,
+      color: { argb: COLOR.revRed },
+    };
+    return;
+  }
+
+  // Mixed unchanged + changed text parts -> native Excel RichText!
+  cell.value = {
+    richText: cDiff.segments.map((seg) => ({
+      text: seg.text,
+      font: seg.changed
+        ? { name: 'Calibri', size: baseFont.size ?? 10, bold: true, color: { argb: COLOR.revRed } }
+        : { ...baseFont },
+    })),
+  };
+}
 
 const THIN_BORDER: Partial<ExcelJS.Borders> = {
   top: { style: 'thin', color: { argb: COLOR.border } },
@@ -284,7 +329,9 @@ function finalizeStyledDataSheet(
       const val = ws.getRow(r).getCell(c).value;
       if (val === null || val === undefined) continue;
       let str = '';
-      if (typeof val === 'object' && 'result' in val && val.result !== undefined) {
+      if (typeof val === 'object' && 'richText' in val && Array.isArray(val.richText)) {
+        str = val.richText.map((rt) => rt.text).join('');
+      } else if (typeof val === 'object' && 'result' in val && val.result !== undefined) {
         str = String(val.result);
       } else if (typeof val === 'number') {
         str = val.toLocaleString('de-DE');
@@ -323,6 +370,18 @@ export async function buildSupplierExcelWorkbook(
   ctx: PdfExportContext
 ): Promise<{ fileName: string; buffer: ArrayBuffer; sheetNames: string[] }> {
   const effectiveListSort = options.listSortMode ?? ctx.sortMode;
+  const revState = ctx.revisionState ?? createInitialRevisionState();
+  const revDisplay =
+    revState.released && revState.currentRevision.trim()
+      ? formatRevisionDisplay(revState.currentRevision)
+      : '';
+  const baselineEntry = getActiveBaselineEntry(revState);
+  const baselineBom = baselineEntry ? reconstructBomFromSnapshot(baselineEntry.snapshot) : null;
+  const baselineBeistell = baselineEntry
+    ? normalizeBeistellConfig(baselineEntry.snapshot.beistellConfig)
+    : null;
+  const baselineFastener = baselineEntry ? baselineEntry.snapshot.fastenerConfig : null;
+  const baselineIncludeDoc = baselineEntry ? baselineEntry.snapshot.includeDoc : ctx.includeDoc;
 
   const aggregated: AggregatedBeistellteil[] = buildAggregatedBeistellteile(
     ctx.bom,
@@ -464,14 +523,77 @@ export async function buildSupplierExcelWorkbook(
       COLOR.anthrazit
     );
 
+    // Precompute baseline maps for Lieferabstimmung diffing
+    const baseLieferCombinedMap = new Map<string, string[]>();
+    const baseLieferBySupMap = new Map<string, Map<string, string[]>>();
+    if (baselineBom && baselineBeistell) {
+      const baseGroups = buildLieferabstimmungGroups(
+        baselineBom,
+        baselineBeistell,
+        baselineIncludeDoc,
+        effectiveListSort,
+        options.lieferabstimmungExplodeAssemblies,
+        options.selectedBuyerIds,
+        options.selectedCategoryIds
+      );
+      for (const bg of baseGroups) {
+        const supKey = bg.buyerId ?? UNASSIGNED_BUYER_ID;
+        const perSup = new Map<string, string[]>();
+        bg.items.forEach((it, idx) => {
+          const cat = getCategoryById(baselineBeistell, it.categoryId);
+          const bez1Label = it.isAssembly
+            ? `${it.bezeichnung1 || '-'} [Komplett-BG]`
+            : it.bezeichnung1 || '-';
+          const locStr = showLoc
+            ? it.usages
+                .map((u) => `Pos ${u.item.objekt} (${u.totalAnzahl} Stk): ${u.parentLabel}`)
+                .join('\n')
+            : null;
+          const combCells = [
+            bg.buyerName,
+            cat ? cat.name : 'Ohne Kategorie',
+            it.bauteilnummer || '-',
+            bez1Label,
+            it.bezeichnung2 || '',
+            it.beschreibung || '',
+            String(it.totalAnzahl),
+          ];
+          if (showLoc) combCells.push(locStr ?? '');
+          combCells.push(it.note || '', '');
+          baseLieferCombinedMap.set(`${supKey}::${it.key}`, combCells);
+
+          const supCells = [
+            String(idx + 1),
+            cat ? cat.name : 'Ohne Kategorie',
+            it.bauteilnummer || '-',
+            bez1Label,
+            it.bezeichnung2 || '',
+            it.beschreibung || '',
+            String(it.totalAnzahl),
+          ];
+          if (showLoc) supCells.push(locStr ?? '');
+          supCells.push(it.note || '', '');
+          perSup.set(it.key, supCells);
+        });
+        baseLieferBySupMap.set(supKey, perSup);
+      }
+    }
+
     let rIdx = hdrComb;
     let sumCombined = 0;
     const estWidthsComb = combinedCols.map((c) => c.maxWidth ?? 26);
 
+    const combEntries: {
+      key: string;
+      values: (string | number)[];
+      buyerArgb: string;
+      catArgb: string;
+    }[] = [];
+
     for (const group of lieferabstimmungGroups) {
+      const supKey = group.buyerId ?? UNASSIGNED_BUYER_ID;
       const buyerArgb = hexToArgb(group.buyerColor, COLOR.anthrazit);
       for (const it of group.items) {
-        rIdx++;
         const cat = getCategoryById(ctx.beistellConfig, it.categoryId);
         const catArgb = hexToArgb(cat?.color, COLOR.muted);
         const bez1Label = it.isAssembly
@@ -496,43 +618,57 @@ export async function buildSupplierExcelWorkbook(
         }
         values.push(it.note || '', '');
         sumCombined = roundQty(sumCombined + it.totalAnzahl);
-
-        const row = wsComb.getRow(rIdx);
-        row.height = estimateRowHeight(values, estWidthsComb);
-        const zebraBg = rIdx % 2 === 1 ? COLOR.zebraLight : COLOR.white;
-
-        values.forEach((v, cIdx) => {
-          const cell = row.getCell(cIdx + 1);
-          const colSpec = combinedCols[cIdx];
-          cell.value = v;
-          cell.border = THIN_BORDER;
-          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: zebraBg } };
-          cell.alignment = {
-            vertical: 'top',
-            horizontal: colSpec.align ?? (colSpec.isNumeric ? 'right' : 'left'),
-            wrapText: Boolean(colSpec.wrap),
-          };
-          cell.font = {
-            name: 'Calibri',
-            size: 10,
-            bold: Boolean(colSpec.bold),
-            color: {
-              argb:
-                cIdx === 0
-                  ? buyerArgb
-                  : cIdx === 1
-                    ? catArgb
-                    : cIdx === 6
-                      ? COLOR.petrolDark
-                      : COLOR.anthrazit,
-            },
-          };
-          if (colSpec.isNumeric && typeof v === 'number') {
-            cell.numFmt = qtyNumFmt(v);
-          }
-        });
+        combEntries.push({ key: `${supKey}::${it.key}`, values, buyerArgb, catArgb });
       }
     }
+
+    const combRowDiffs = computeTableRowsDiff(
+      baselineBom ? baseLieferCombinedMap : null,
+      combEntries.map((e) => ({ key: e.key, cells: e.values.map(String) })),
+      new Set([combinedCols.length - 1]),
+      new Set([2, 6])
+    );
+
+    combEntries.forEach((entry, eIdx) => {
+      rIdx++;
+      const row = wsComb.getRow(rIdx);
+      row.height = estimateRowHeight(entry.values, estWidthsComb);
+      const zebraBg = rIdx % 2 === 1 ? COLOR.zebraLight : COLOR.white;
+      const rDiff = combRowDiffs[eIdx];
+
+      entry.values.forEach((v, cIdx) => {
+        const cell = row.getCell(cIdx + 1);
+        const colSpec = combinedCols[cIdx];
+        cell.value = v;
+        cell.border = THIN_BORDER;
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: zebraBg } };
+        cell.alignment = {
+          vertical: 'top',
+          horizontal: colSpec.align ?? (colSpec.isNumeric ? 'right' : 'left'),
+          wrapText: Boolean(colSpec.wrap),
+        };
+        const baseFont: Partial<ExcelJS.Font> = {
+          name: 'Calibri',
+          size: 10,
+          bold: Boolean(colSpec.bold),
+          color: {
+            argb:
+              cIdx === 0
+                ? entry.buyerArgb
+                : cIdx === 1
+                  ? entry.catArgb
+                  : cIdx === 6
+                    ? COLOR.petrolDark
+                    : COLOR.anthrazit,
+          },
+        };
+        cell.font = baseFont;
+        if (colSpec.isNumeric && typeof v === 'number') {
+          cell.numFmt = qtyNumFmt(v);
+        }
+        applyExcelCellDiff(cell, v, rDiff, cIdx, baseFont);
+      });
+    });
 
     finalizeStyledDataSheet(wsComb, hdrComb, rIdx, combinedCols, [
       { colIdx1Based: 7, cachedSum: sumCombined, labelColIdx1Based: 6 },
@@ -578,8 +714,7 @@ export async function buildSupplierExcelWorkbook(
       let sumSup = 0;
       const estWidthsSup = supCols.map((c) => c.maxWidth ?? 26);
 
-      group.items.forEach((it, idx) => {
-        sr++;
+      const supRowsData = group.items.map((it, idx) => {
         const cat = getCategoryById(ctx.beistellConfig, it.categoryId);
         const catArgb = hexToArgb(cat?.color, COLOR.muted);
         const bez1Label = it.isAssembly
@@ -604,12 +739,28 @@ export async function buildSupplierExcelWorkbook(
         }
         values.push(it.note || '', '');
         sumSup = roundQty(sumSup + it.totalAnzahl);
+        return { key: it.key, values, catArgb };
+      });
 
+      const supKey = group.buyerId ?? UNASSIGNED_BUYER_ID;
+      const supBaseMap = baselineBom
+        ? (baseLieferBySupMap.get(supKey) ?? new Map<string, string[]>())
+        : null;
+      const supRowDiffs = computeTableRowsDiff(
+        supBaseMap,
+        supRowsData.map((r) => ({ key: r.key, cells: r.values.map(String) })),
+        new Set([0, supCols.length - 1]),
+        new Set([2, 6])
+      );
+
+      supRowsData.forEach((rd, idx) => {
+        sr++;
         const row = wsSup.getRow(sr);
-        row.height = estimateRowHeight(values, estWidthsSup);
+        row.height = estimateRowHeight(rd.values, estWidthsSup);
         const zebraBg = sr % 2 === 1 ? COLOR.zebraLight : COLOR.white;
+        const rDiff = supRowDiffs[idx];
 
-        values.forEach((v, cIdx) => {
+        rd.values.forEach((v, cIdx) => {
           const cell = row.getCell(cIdx + 1);
           const colSpec = supCols[cIdx];
           cell.value = v;
@@ -620,17 +771,19 @@ export async function buildSupplierExcelWorkbook(
             horizontal: colSpec.align ?? (colSpec.isNumeric ? 'right' : 'left'),
             wrapText: Boolean(colSpec.wrap),
           };
-          cell.font = {
+          const baseFont: Partial<ExcelJS.Font> = {
             name: 'Calibri',
             size: 10,
             bold: Boolean(colSpec.bold),
             color: {
-              argb: cIdx === 1 ? catArgb : cIdx === 6 ? buyerArgb : COLOR.anthrazit,
+              argb: cIdx === 1 ? rd.catArgb : cIdx === 6 ? buyerArgb : COLOR.anthrazit,
             },
           };
+          cell.font = baseFont;
           if (colSpec.isNumeric && typeof v === 'number') {
             cell.numFmt = cIdx === 0 ? '0' : qtyNumFmt(v);
           }
+          applyExcelCellDiff(cell, v, rDiff, cIdx, baseFont);
         });
       });
 
@@ -684,13 +837,13 @@ export async function buildSupplierExcelWorkbook(
     let sumAgg = 0;
     const estWidths = cols.map((c) => c.maxWidth ?? 26);
 
-    aggregated.forEach((agg, idx) => {
-      rIdx++;
-      const buyer = getBuyerById(ctx.beistellConfig, agg.buyerId);
-      const cat = getCategoryById(ctx.beistellConfig, agg.categoryId);
-      const buyerArgb = hexToArgb(buyer?.color, COLOR.muted);
-      const catArgb = hexToArgb(cat?.color, COLOR.muted);
-
+    const buildAggRowValues = (
+      agg: AggregatedBeistellteil,
+      idx: number,
+      cfg: typeof ctx.beistellConfig
+    ): (string | number)[] => {
+      const buyer = getBuyerById(cfg, agg.buyerId);
+      const cat = getCategoryById(cfg, agg.categoryId);
       const values: (string | number)[] = [
         idx + 1,
         agg.bauteilnummer || '-',
@@ -705,7 +858,6 @@ export async function buildSupplierExcelWorkbook(
       ];
       if (showBuyer) values.push(buyer ? buyer.name : '-');
       values.push(cat ? cat.name : '-', agg.totalAnzahl);
-
       if (showLoc) {
         const usageLines = agg.usages.map(
           (u) => `Pos ${u.item.objekt} (${u.totalAnzahl} Stk): ${u.parentLabel}`
@@ -723,6 +875,42 @@ export async function buildSupplierExcelWorkbook(
           ? formatPhantomContainedPartsText(agg.phantomChildren)
           : '';
       values.push([agg.note, phantomNoteText].filter(Boolean).join('\n'));
+      return values;
+    };
+
+    let baseAggMap: Map<string, string[]> | null = null;
+    if (baselineBom && baselineBeistell) {
+      baseAggMap = new Map<string, string[]>();
+      const baseAggList = buildAggregatedBeistellteile(
+        baselineBom,
+        baselineBeistell,
+        baselineIncludeDoc,
+        effectiveListSort,
+        options.selectedBuyerIds,
+        options.selectedCategoryIds
+      );
+      baseAggList.forEach((agg, idx) => {
+        baseAggMap!.set(agg.key, buildAggRowValues(agg, idx, baselineBeistell).map(String));
+      });
+    }
+
+    const currAggRows = aggregated.map((agg, idx) => ({
+      agg,
+      values: buildAggRowValues(agg, idx, ctx.beistellConfig),
+    }));
+    const aggRowDiffs = computeTableRowsDiff(
+      baseAggMap,
+      currAggRows.map((r) => ({ key: r.agg.key, cells: r.values.map(String) })),
+      new Set([0]),
+      new Set([1, qtyColIdx])
+    );
+
+    currAggRows.forEach(({ agg, values }, idx) => {
+      rIdx++;
+      const buyer = getBuyerById(ctx.beistellConfig, agg.buyerId);
+      const cat = getCategoryById(ctx.beistellConfig, agg.categoryId);
+      const buyerArgb = hexToArgb(buyer?.color, COLOR.muted);
+      const catArgb = hexToArgb(cat?.color, COLOR.muted);
       sumAgg = roundQty(sumAgg + agg.totalAnzahl);
 
       const row = wsAgg.getRow(rIdx);
@@ -734,6 +922,7 @@ export async function buildSupplierExcelWorkbook(
           : rIdx % 2 === 1
             ? COLOR.zebraAmber
             : COLOR.white;
+      const rDiff = aggRowDiffs[idx];
 
       values.forEach((v, cIdx) => {
         const cell = row.getCell(cIdx + 1);
@@ -746,7 +935,7 @@ export async function buildSupplierExcelWorkbook(
           horizontal: colSpec.align ?? (colSpec.isNumeric ? 'right' : 'left'),
           wrapText: Boolean(colSpec.wrap),
         };
-        cell.font = {
+        const baseFont: Partial<ExcelJS.Font> = {
           name: 'Calibri',
           size: 10,
           bold: agg.isPhantom
@@ -765,9 +954,11 @@ export async function buildSupplierExcelWorkbook(
                     : COLOR.anthrazit,
           },
         };
+        cell.font = baseFont;
         if (colSpec.isNumeric && typeof v === 'number') {
           cell.numFmt = cIdx === 0 ? '0' : qtyNumFmt(v);
         }
+        applyExcelCellDiff(cell, v, rDiff, cIdx, baseFont);
       });
     });
 
@@ -824,88 +1015,146 @@ export async function buildSupplierExcelWorkbook(
     let sumByAsm = 0;
     const estWidths = cols.map((c) => c.maxWidth ?? 24);
 
-    byAssembly.forEach((group, gIdx) => {
-      // Alternate soft group band colors so assemblies are visually distinct even in flat filterable table!
-      const groupBg = gIdx % 2 === 0 ? COLOR.white : COLOR.zebraLight;
-      group.entries.forEach((entry, eIdx) => {
-        rIdx++;
-        const buyer = getBuyerById(ctx.beistellConfig, entry.buyerId);
-        const cat = getCategoryById(ctx.beistellConfig, entry.categoryId);
-        const buyerArgb = hexToArgb(buyer?.color, COLOR.muted);
-        const catArgb = hexToArgb(cat?.color, COLOR.muted);
+    const buildAsmRowValues = (
+      group: AssemblyBeistellGroup,
+      entry: AssemblyBeistellGroup['entries'][number],
+      eIdx: number,
+      cfg: typeof ctx.beistellConfig
+    ): (string | number)[] => {
+      const buyer = getBuyerById(cfg, entry.buyerId);
+      const cat = getCategoryById(cfg, entry.categoryId);
+      const asmSuffix = entry.isPhantom
+        ? ' [Phantombaugruppe]'
+        : entry.isCompleteAssembly
+          ? ' [Komplett-BG]'
+          : '';
+      const phantomNoteText =
+        entry.isPhantom && entry.phantomChildren.length > 0
+          ? formatPhantomContainedPartsText(entry.phantomChildren)
+          : '';
+      const combinedNote = [entry.note, phantomNoteText].filter(Boolean).join('\n');
+      const values: (string | number)[] = [
+        group.assemblyItem.objekt,
+        group.assemblyItem.bauteilnummer || '-',
+        `${group.assemblyItem.bezeichnung1}${group.assemblyItem.bezeichnung2 ? ' - ' + group.assemblyItem.bezeichnung2 : ''}`,
+        group.assemblyItem.totalAnzahl,
+        isRolledUp ? eIdx + 1 : entry.item.objekt,
+        entry.item.bauteilnummer || '-',
+        `${entry.item.bezeichnung1}${asmSuffix}`,
+        entry.item.bezeichnung2 || '',
+        entry.item.beschreibung || '',
+      ];
+      if (showBuyer) values.push(buyer ? buyer.name : '-');
+      values.push(cat ? cat.name : '-');
+      if (showLoc) values.push(entry.relativePath);
+      values.push(entry.anzahlPerAssembly, entry.totalAnzahl, combinedNote);
+      return values;
+    };
 
-        const asmSuffix = entry.isPhantom
-          ? ' [Phantombaugruppe]'
-          : entry.isCompleteAssembly
-            ? ' [Komplett-BG]'
-            : '';
-        const phantomNoteText =
-          entry.isPhantom && entry.phantomChildren.length > 0
-            ? formatPhantomContainedPartsText(entry.phantomChildren)
-            : '';
-        const combinedNote = [entry.note, phantomNoteText].filter(Boolean).join('\n');
-        const values: (string | number)[] = [
-          group.assemblyItem.objekt,
-          group.assemblyItem.bauteilnummer || '-',
-          `${group.assemblyItem.bezeichnung1}${group.assemblyItem.bezeichnung2 ? ' - ' + group.assemblyItem.bezeichnung2 : ''}`,
-          group.assemblyItem.totalAnzahl,
-          isRolledUp ? eIdx + 1 : entry.item.objekt,
-          entry.item.bauteilnummer || '-',
-          `${entry.item.bezeichnung1}${asmSuffix}`,
-          entry.item.bezeichnung2 || '',
-          entry.item.beschreibung || '',
-        ];
-        if (showBuyer) values.push(buyer ? buyer.name : '-');
-        values.push(cat ? cat.name : '-');
-        if (showLoc) values.push(entry.relativePath);
-        values.push(entry.anzahlPerAssembly, entry.totalAnzahl, combinedNote);
-        sumByAsm = roundQty(sumByAsm + entry.totalAnzahl);
-
-        const row = wsAsm.getRow(rIdx);
-        row.height = estimateRowHeight(values, estWidths);
-
-        const entryRowBg = entry.isPhantom ? COLOR.phantomBg : groupBg;
-
-        values.forEach((v, cIdx) => {
-          const cell = row.getCell(cIdx + 1);
-          const colSpec = cols[cIdx];
-          cell.value = v;
-          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: entryRowBg } };
-          cell.border = {
-            ...THIN_BORDER,
-            // Slightly stronger divider line when a new assembly group starts
-            ...(eIdx === 0 && gIdx > 0
-              ? { top: { style: 'thin', color: { argb: COLOR.borderDark } } }
-              : {}),
-          };
-          cell.alignment = {
-            vertical: 'top',
-            horizontal: colSpec.align ?? (colSpec.isNumeric ? 'right' : 'left'),
-            wrapText: Boolean(colSpec.wrap),
-          };
-          cell.font = {
-            name: 'Calibri',
-            size: 10,
-            bold: entry.isPhantom ? false : Boolean(colSpec.bold),
-            italic: entry.isPhantom,
-            color: {
-              argb: entry.isPhantom
-                ? COLOR.phantomText
-                : cIdx === 0
-                  ? COLOR.petrolDark
-                  : cIdx === buyerColIdx
-                    ? buyerArgb
-                    : cIdx === catColIdx
-                      ? catArgb
-                      : cIdx === qtyTotalColIdx
-                        ? COLOR.amberDark
-                        : COLOR.anthrazit,
-            },
-          };
-          if (colSpec.isNumeric && typeof v === 'number') {
-            cell.numFmt = cIdx === 4 && isRolledUp ? '0' : qtyNumFmt(v);
-          }
+    let baseAsmFlatMap: Map<string, string[]> | null = null;
+    if (baselineBom && baselineBeistell) {
+      baseAsmFlatMap = new Map<string, string[]>();
+      const baseGroups = buildBeistellteileByAssembly(
+        baselineBom,
+        baselineBeistell,
+        baselineIncludeDoc,
+        effectiveListSort,
+        options.byAssemblySummaryLevel,
+        options.selectedBuyerIds,
+        options.selectedCategoryIds
+      );
+      for (const bg of baseGroups) {
+        bg.entries.forEach((entry, eIdx) => {
+          baseAsmFlatMap!.set(
+            `${bg.assemblyItem.id}::${entry.rowKey}`,
+            buildAsmRowValues(bg, entry, eIdx, baselineBeistell).map(String)
+          );
         });
+      }
+    }
+
+    const flatAsmRows: {
+      key: string;
+      gIdx: number;
+      eIdx: number;
+      entry: AssemblyBeistellGroup['entries'][number];
+      values: (string | number)[];
+    }[] = [];
+
+    byAssembly.forEach((group, gIdx) => {
+      group.entries.forEach((entry, eIdx) => {
+        const values = buildAsmRowValues(group, entry, eIdx, ctx.beistellConfig);
+        sumByAsm = roundQty(sumByAsm + entry.totalAnzahl);
+        flatAsmRows.push({
+          key: `${group.assemblyItem.id}::${entry.rowKey}`,
+          gIdx,
+          eIdx,
+          entry,
+          values,
+        });
+      });
+    });
+
+    const asmRowDiffs = computeTableRowsDiff(
+      baseAsmFlatMap,
+      flatAsmRows.map((r) => ({ key: r.key, cells: r.values.map(String) })),
+      isRolledUp ? new Set([4]) : new Set(),
+      new Set([0, 1, 3, 5, qtyBgColIdx, qtyTotalColIdx])
+    );
+
+    flatAsmRows.forEach(({ gIdx, eIdx, entry, values }, flatIdx) => {
+      rIdx++;
+      const groupBg = gIdx % 2 === 0 ? COLOR.white : COLOR.zebraLight;
+      const buyer = getBuyerById(ctx.beistellConfig, entry.buyerId);
+      const cat = getCategoryById(ctx.beistellConfig, entry.categoryId);
+      const buyerArgb = hexToArgb(buyer?.color, COLOR.muted);
+      const catArgb = hexToArgb(cat?.color, COLOR.muted);
+
+      const row = wsAsm.getRow(rIdx);
+      row.height = estimateRowHeight(values, estWidths);
+      const entryRowBg = entry.isPhantom ? COLOR.phantomBg : groupBg;
+      const rDiff = asmRowDiffs[flatIdx];
+
+      values.forEach((v, cIdx) => {
+        const cell = row.getCell(cIdx + 1);
+        const colSpec = cols[cIdx];
+        cell.value = v;
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: entryRowBg } };
+        cell.border = {
+          ...THIN_BORDER,
+          ...(eIdx === 0 && gIdx > 0
+            ? { top: { style: 'thin', color: { argb: COLOR.borderDark } } }
+            : {}),
+        };
+        cell.alignment = {
+          vertical: 'top',
+          horizontal: colSpec.align ?? (colSpec.isNumeric ? 'right' : 'left'),
+          wrapText: Boolean(colSpec.wrap),
+        };
+        const baseFont: Partial<ExcelJS.Font> = {
+          name: 'Calibri',
+          size: 10,
+          bold: entry.isPhantom ? false : Boolean(colSpec.bold),
+          italic: entry.isPhantom,
+          color: {
+            argb: entry.isPhantom
+              ? COLOR.phantomText
+              : cIdx === 0
+                ? COLOR.petrolDark
+                : cIdx === buyerColIdx
+                  ? buyerArgb
+                  : cIdx === catColIdx
+                    ? catArgb
+                    : cIdx === qtyTotalColIdx
+                      ? COLOR.amberDark
+                      : COLOR.anthrazit,
+          },
+        };
+        cell.font = baseFont;
+        if (colSpec.isNumeric && typeof v === 'number') {
+          cell.numFmt = cIdx === 4 && isRolledUp ? '0' : qtyNumFmt(v);
+        }
+        applyExcelCellDiff(cell, v, rDiff, cIdx, baseFont);
       });
     });
 
@@ -954,8 +1203,7 @@ export async function buildSupplierExcelWorkbook(
     let sumOutBg = 0;
     const estWidths = cols.map((c) => c.maxWidth ?? 26);
 
-    fasteners.forEach((f, idx) => {
-      rIdx++;
+    const buildFastRowValues = (f: AggregatedFastener, idx: number): (string | number)[] => {
       const values: (string | number)[] = [
         idx + 1,
         f.bauteilnummer || '-',
@@ -976,7 +1224,34 @@ export async function buildSupplierExcelWorkbook(
         values.push(usageLines);
       }
       values.push(f.note || '');
+      return values;
+    };
 
+    let baseFastMap: Map<string, string[]> | null = null;
+    if (baselineBom && baselineBeistell && baselineFastener) {
+      baseFastMap = new Map<string, string[]>();
+      const baseFastList = buildAggregatedFasteners(
+        baselineBom,
+        baselineFastener,
+        baselineBeistell,
+        baselineIncludeDoc,
+        effectiveListSort
+      );
+      baseFastList.forEach((f, idx) => {
+        baseFastMap!.set(f.key, buildFastRowValues(f, idx).map(String));
+      });
+    }
+
+    const currFastRows = fasteners.map((f, idx) => ({ f, values: buildFastRowValues(f, idx) }));
+    const fastRowDiffs = computeTableRowsDiff(
+      baseFastMap,
+      currFastRows.map((r) => ({ key: r.f.key, cells: r.values.map(String) })),
+      new Set([0]),
+      new Set([1, 5, 6, 7])
+    );
+
+    currFastRows.forEach(({ f, values }, idx) => {
+      rIdx++;
       sumTotal = roundQty(sumTotal + f.totalAnzahl);
       sumInBg = roundQty(sumInBg + f.inBeistellBgAnzahl);
       sumOutBg = roundQty(sumOutBg + f.outsideBeistellBgAnzahl);
@@ -984,6 +1259,7 @@ export async function buildSupplierExcelWorkbook(
       const row = wsFast.getRow(rIdx);
       row.height = estimateRowHeight(values, estWidths);
       const zebraBg = rIdx % 2 === 1 ? COLOR.petrolSoft : COLOR.white;
+      const rDiff = fastRowDiffs[idx];
 
       values.forEach((v, cIdx) => {
         const cell = row.getCell(cIdx + 1);
@@ -996,15 +1272,17 @@ export async function buildSupplierExcelWorkbook(
           horizontal: colSpec.align ?? (colSpec.isNumeric ? 'right' : 'left'),
           wrapText: Boolean(colSpec.wrap),
         };
-        cell.font = {
+        const baseFont: Partial<ExcelJS.Font> = {
           name: 'Calibri',
           size: 10,
           bold: Boolean(colSpec.bold),
           color: { argb: cIdx === 5 ? COLOR.petrolDark : COLOR.anthrazit },
         };
+        cell.font = baseFont;
         if (colSpec.isNumeric && typeof v === 'number') {
           cell.numFmt = cIdx === 0 ? '0' : qtyNumFmt(v);
         }
+        applyExcelCellDiff(cell, v, rDiff, cIdx, baseFont);
       });
     });
 
@@ -1082,20 +1360,19 @@ export async function buildSupplierExcelWorkbook(
     let maxOutlineLevel = 0;
     const estWidths = cols.map((c) => c.maxWidth ?? 26);
 
-    for (const r of flatRows) {
-      rIdx++;
+    const buildBomExcelRowValues = (
+      r: (typeof flatRows)[number],
+      srcBom: typeof ctx.bom,
+      srcCfg: typeof ctx.beistellConfig,
+      srcIncDoc: boolean
+    ): (string | number)[] => {
       const isB = r.isBeistellteil;
       const isCovered = r.coveredByBeistellAncestor !== null;
       const buyer =
-        isB && showBuyer
-          ? getBuyerById(ctx.beistellConfig, getItemBuyerId(r.item, ctx.beistellConfig))
-          : null;
-      const cat = isB
-        ? getCategoryById(ctx.beistellConfig, getItemCategoryId(r.item, ctx.beistellConfig))
-        : null;
-
+        isB && showBuyer ? getBuyerById(srcCfg, getItemBuyerId(r.item, srcCfg)) : null;
+      const cat = isB ? getCategoryById(srcCfg, getItemCategoryId(r.item, srcCfg)) : null;
       const isPhantomRow =
-        isB && r.hasVisibleChildren && isItemPhantomAssembly(r.item, ctx.beistellConfig);
+        isB && r.hasVisibleChildren && isItemPhantomAssembly(r.item, srcCfg);
       const status = isB
         ? isPhantomRow
           ? 'PHANTOM-BG'
@@ -1107,15 +1384,12 @@ export async function buildSupplierExcelWorkbook(
           : r.hasBeistellteilDescendant
             ? 'enthält BT'
             : '';
-
-      const baseNote = getBeistellteilNote(r.item, ctx.beistellConfig);
+      const baseNote = getBeistellteilNote(r.item, srcCfg);
       const phantomNote = isPhantomRow
         ? formatPhantomContainedPartsText(
-            getPhantomContainedParts([r.item], ctx.bom, ctx.beistellConfig, ctx.includeDoc)
+            getPhantomContainedParts([r.item], srcBom, srcCfg, srcIncDoc)
           )
         : '';
-      const combinedNote = [baseNote, phantomNote].filter(Boolean).join('\n');
-
       const indent = r.item.depth > 1 ? '  '.repeat(r.item.depth - 1) : '';
       const values: (string | number)[] = [
         `${indent}${r.item.objekt}`,
@@ -1129,11 +1403,72 @@ export async function buildSupplierExcelWorkbook(
         status,
       ];
       if (showBuyer) values.push(buyer ? buyer.name : '');
-      values.push(cat ? cat.name : '', combinedNote);
+      values.push(cat ? cat.name : '', [baseNote, phantomNote].filter(Boolean).join('\n'));
+      return values;
+    };
+
+    let baseBomMap: Map<string, string[]> | null = null;
+    if (baselineBom && baselineBeistell) {
+      baseBomMap = new Map<string, string[]>();
+      const baseEval = evaluateFilterVisibility(
+        baselineBom,
+        baselineIncludeDoc,
+        options.fullBomRespectCurrentFilters ? ctx.savedFilters : [],
+        options.fullBomRespectCurrentFilters ? ctx.quickSearch : '',
+        options.fullBomRespectCurrentFilters ? ctx.onlyBeistellteile : false,
+        baselineBeistell,
+        options.fullBomRespectCurrentFilters ? (ctx.bomBuyerFilter ?? null) : null
+      );
+      const baseExp = options.fullBomRespectCurrentDepth
+        ? getExpandedIdsForDepth(baselineBom, ctx.currentDepthSlider)
+        : getExpandedIdsForDepth(baselineBom, baselineBom.maxDepth);
+      const baseAllFlat = buildFlattenedTree(
+        baselineBom,
+        baseEval.visibleIds,
+        baseEval.contextOnlyIds,
+        baseExp,
+        'numbering',
+        baselineBeistell,
+        !options.fullBomRespectCurrentDepth
+      );
+      const baseFlat = options.fullBomHideChildrenOfBeistellBg
+        ? baseAllFlat.filter((r) => r.coveredByBeistellAncestor === null)
+        : baseAllFlat;
+      for (const br of baseFlat) {
+        baseBomMap.set(
+          br.item.id,
+          buildBomExcelRowValues(br, baselineBom, baselineBeistell, baselineIncludeDoc).map(String)
+        );
+      }
+    }
+
+    const currBomRows = flatRows.map((r) => ({
+      r,
+      values: buildBomExcelRowValues(r, ctx.bom, ctx.beistellConfig, ctx.includeDoc),
+    }));
+    const bomRowDiffs = computeTableRowsDiff(
+      baseBomMap,
+      currBomRows.map((x) => ({ key: x.r.item.id, cells: x.values.map(String) })),
+      new Set(),
+      new Set([0, 1, 2, 3, 4])
+    );
+
+    currBomRows.forEach(({ r, values }, idx) => {
+      rIdx++;
+      const isB = r.isBeistellteil;
+      const isCovered = r.coveredByBeistellAncestor !== null;
+      const buyer =
+        isB && showBuyer
+          ? getBuyerById(ctx.beistellConfig, getItemBuyerId(r.item, ctx.beistellConfig))
+          : null;
+      const cat = isB
+        ? getCategoryById(ctx.beistellConfig, getItemCategoryId(r.item, ctx.beistellConfig))
+        : null;
+      const isPhantomRow =
+        isB && r.hasVisibleChildren && isItemPhantomAssembly(r.item, ctx.beistellConfig);
 
       const row = wsBom.getRow(rIdx);
       row.height = estimateRowHeight(values, estWidths);
-      // Native Excel outline grouping (levels 0..6) so users can fold/unfold in Excel!
       const ol = Math.min(6, Math.max(0, r.item.depth - 1));
       if (ol > 0) {
         row.outlineLevel = ol;
@@ -1152,6 +1487,7 @@ export async function buildSupplierExcelWorkbook(
 
       const buyerArgb = hexToArgb(buyer?.color, COLOR.muted);
       const catArgb = hexToArgb(cat?.color, COLOR.muted);
+      const rDiff = bomRowDiffs[idx];
 
       values.forEach((v, cIdx) => {
         const cell = row.getCell(cIdx + 1);
@@ -1164,8 +1500,11 @@ export async function buildSupplierExcelWorkbook(
           horizontal: colSpec.align ?? (colSpec.isNumeric ? 'right' : 'left'),
           wrapText: Boolean(colSpec.wrap),
         };
-        const baseBold = Boolean(colSpec.bold) || r.item.depth === 1 || (isB && (cIdx === 0 || cIdx === 2 || cIdx === 8));
-        cell.font = {
+        const baseBold =
+          Boolean(colSpec.bold) ||
+          r.item.depth === 1 ||
+          (isB && (cIdx === 0 || cIdx === 2 || cIdx === 8));
+        const baseFont: Partial<ExcelJS.Font> = {
           name: 'Calibri',
           size: 10,
           bold: isPhantomRow ? false : baseBold && !isCovered,
@@ -1188,11 +1527,13 @@ export async function buildSupplierExcelWorkbook(
                     : COLOR.anthrazit,
           },
         };
+        cell.font = baseFont;
         if (colSpec.isNumeric && typeof v === 'number') {
           cell.numFmt = cIdx === 1 ? '0' : qtyNumFmt(v);
         }
+        applyExcelCellDiff(cell, v, rDiff, cIdx, baseFont);
       });
-    }
+    });
 
     // Set outlineLevelRow strictly above max row outlineLevel so Excel shows outline buttons
     // without falsely marking visible rows as collapsed="1".
@@ -1290,17 +1631,33 @@ export async function buildSupplierExcelWorkbook(
       r++;
     };
 
-    // Metadata section
+    // Metadata section (Revision directly ABOVE Datum!)
     addSectionHeader('DOKUMENTDATEN & EXPORTEINSTELLUNGEN');
     const metaPairs: [string, string][] = [
       ['Projekt / Anlage', projectLabel],
       ['Auftrags- / Projektnummer', options.orderNumber || '-'],
       ['Lieferant / Empfänger', options.supplierName || '-'],
       ['Bearbeiter', options.authorName || '-'],
+    ];
+    if (revDisplay) {
+      metaPairs.push([
+        'Revision',
+        baselineEntry
+          ? `${revDisplay} (Vergleichsbasis: ${formatRevisionDisplay(baselineEntry.revision)})`
+          : revDisplay,
+      ]);
+    }
+    metaPairs.push(
       ['Datum', options.dateStr],
       ['Quelldatei', ctx.bom.fileName],
-      ['DOC-Nummern', ctx.includeDoc ? 'Mitberücksichtigt' : 'Ausgeblendet (nur Artikelnummern)'],
-    ];
+      ['DOC-Nummern', ctx.includeDoc ? 'Mitberücksichtigt' : 'Ausgeblendet (nur Artikelnummern)']
+    );
+    if (baselineEntry) {
+      metaPairs.push([
+        'Änderungsmarkierung',
+        'Gelbe Zeilen = seit Freigabe geändert/neu · Rote Textteile = geänderte Werte/Texte',
+      ]);
+    }
     if (!isFastenerOnlyReport) {
       if (options.includeBuyerColumn || options.includeLieferabstimmung) {
         metaPairs.push(['Einkäufer-Filter', buyerFilterLabel]);
@@ -1325,10 +1682,25 @@ export async function buildSupplierExcelWorkbook(
       const c2 = row.getCell(2);
       c1.value = k;
       c2.value = v;
-      c1.font = { name: 'Calibri', size: 10, bold: true, color: { argb: COLOR.muted } };
-      c2.font = { name: 'Calibri', size: 10, color: { argb: COLOR.anthrazit } };
-      c1.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLOR.zebraLight } };
-      c2.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLOR.white } };
+      const isRevRow = k === 'Revision';
+      const isLegendRow = k === 'Änderungsmarkierung';
+      c1.font = { name: 'Calibri', size: 10, bold: true, color: { argb: isRevRow ? COLOR.petrolDark : COLOR.muted } };
+      c2.font = {
+        name: 'Calibri',
+        size: 10,
+        bold: isRevRow || isLegendRow,
+        color: { argb: isLegendRow ? COLOR.revRed : isRevRow ? COLOR.petrolDark : COLOR.anthrazit },
+      };
+      c1.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: isLegendRow ? COLOR.revYellow : COLOR.zebraLight },
+      };
+      c2.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: isLegendRow ? COLOR.revYellow : isRevRow ? COLOR.petrolSoft : COLOR.white },
+      };
       c1.alignment = { vertical: 'middle', indent: 1 };
       c2.alignment = { vertical: 'middle', wrapText: true };
       for (let c = 1; c <= 5; c++) row.getCell(c).border = THIN_BORDER;
@@ -1454,21 +1826,13 @@ export async function buildSupplierExcelWorkbook(
     }
   }
 
-  const safeFileBase = projectLabel
-    .replace(/\.xlsx?$/i, '')
-    .replace(/[^a-zA-Z0-9äöüÄÖÜß_-]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 80);
-
-  const suffix = isLieferabstimmungOnlyReport
-    ? '_Lieferabstimmung_nach_Lieferanten.xlsx'
-    : isFastenerOnlyReport
-      ? '_Befestigungsmaterial_Schraubenliste.xlsx'
-      : !options.includeBuyerColumn
-        ? '_Bandhersteller_Beistellteile.xlsx'
-        : '_Beistellteile_Lieferantenuebersicht.xlsx';
-
-  const fileName = `${safeFileBase}${suffix}`;
+  const fileName = buildExportFileName(
+    projectLabel,
+    ctx.bom.fileName,
+    options,
+    revState,
+    'xlsx'
+  );
   const rawBuffer = await wb.xlsx.writeBuffer();
   const buffer =
     rawBuffer instanceof ArrayBuffer

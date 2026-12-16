@@ -1,7 +1,15 @@
-import ExcelJS from 'exceljs';
+﻿import ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
 import { STAG_LOGO_DATA_URL } from '../assets/stagLogoData';
-import type { BeistellteilConfig, ConfigScope, FastenerConfig, SavedFilter } from '../types/bom';
+import type {
+  BeistellteilConfig,
+  ConfigScope,
+  FastenerConfig,
+  PersistedExportMeta,
+  RevisionState,
+  SavedFilter,
+} from '../types/bom';
+import { cleanBaseExportName } from './revisionDiff';
 
 export interface PersistedProjectState {
   version: 1;
@@ -13,6 +21,8 @@ export interface PersistedProjectState {
   savedFilters: SavedFilter[];
   beistellConfig: BeistellteilConfig;
   fastenerConfig?: FastenerConfig;
+  revisionState?: RevisionState;
+  exportMeta?: PersistedExportMeta;
   updatedAt: number;
 }
 
@@ -56,6 +66,36 @@ export function getEditorAppUrl(): string {
 const STORAGE_PREFIX = 'inventor_bom_tool_v1::';
 const GLOBAL_STORAGE_KEY = 'inventor_bom_tool_v1::__GLOBAL_CONFIG__';
 const PREF_SCOPE_KEY = 'inventor_bom_tool_v1::__LAST_SCOPE__';
+const GLOBAL_EXPORT_META_KEY = 'inventor_bom_tool_v1::__EXPORT_META__';
+
+export function loadGlobalExportMeta(): { authorName: string; orderNumber: string } {
+  try {
+    const raw = localStorage.getItem(GLOBAL_EXPORT_META_KEY);
+    if (!raw) return { authorName: '', orderNumber: '' };
+    const parsed = JSON.parse(raw) as Partial<{ authorName: string; orderNumber: string }>;
+    return {
+      authorName: typeof parsed.authorName === 'string' ? parsed.authorName : '',
+      orderNumber: typeof parsed.orderNumber === 'string' ? parsed.orderNumber : '',
+    };
+  } catch {
+    return { authorName: '', orderNumber: '' };
+  }
+}
+
+export function saveGlobalExportMeta(meta: { authorName?: string; orderNumber?: string }): void {
+  try {
+    const current = loadGlobalExportMeta();
+    localStorage.setItem(
+      GLOBAL_EXPORT_META_KEY,
+      JSON.stringify({
+        authorName: meta.authorName !== undefined ? meta.authorName : current.authorName,
+        orderNumber: meta.orderNumber !== undefined ? meta.orderNumber : current.orderNumber,
+      })
+    );
+  } catch {
+    // Ignore storage errors silently
+  }
+}
 
 export function generateContainerId(): string {
   try {
@@ -85,13 +125,26 @@ export function getStorageKey(fileName: string): string {
   return `${STORAGE_PREFIX}${fileName.trim().toLowerCase()}`;
 }
 
+export function getNormalizedProjectStorageKey(fileName: string): string {
+  const norm = cleanBaseExportName(fileName).toLowerCase();
+  return `${STORAGE_PREFIX}proj::${norm || fileName.trim().toLowerCase()}`;
+}
+
 export function loadProjectState(fileName: string): PersistedProjectState | null {
   try {
-    const raw = localStorage.getItem(getStorageKey(fileName));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as PersistedProjectState;
-    if (parsed && parsed.version === 1) {
-      return { ...parsed, scope: parsed.scope ?? 'current_file' };
+    const exactRaw = localStorage.getItem(getStorageKey(fileName));
+    if (exactRaw) {
+      const parsed = JSON.parse(exactRaw) as PersistedProjectState;
+      if (parsed && parsed.version === 1) {
+        return { ...parsed, scope: parsed.scope ?? 'current_file' };
+      }
+    }
+    const normRaw = localStorage.getItem(getNormalizedProjectStorageKey(fileName));
+    if (normRaw) {
+      const parsed = JSON.parse(normRaw) as PersistedProjectState;
+      if (parsed && parsed.version === 1) {
+        return { ...parsed, scope: parsed.scope ?? 'current_file' };
+      }
     }
     return null;
   } catch {
@@ -100,11 +153,41 @@ export function loadProjectState(fileName: string): PersistedProjectState | null
 }
 
 export function saveProjectState(state: PersistedProjectState): void {
+  const toSave: PersistedProjectState = { ...state, scope: 'current_file' };
+  const exactKey = getStorageKey(state.fileName);
+  const normKey = getNormalizedProjectStorageKey(state.fileName);
+
+  const tryWrite = (payload: PersistedProjectState) => {
+    const serialized = JSON.stringify(payload);
+    localStorage.setItem(exactKey, serialized);
+    if (normKey !== exactKey) {
+      localStorage.setItem(normKey, serialized);
+    }
+  };
+
   try {
-    const toSave: PersistedProjectState = { ...state, scope: 'current_file' };
-    localStorage.setItem(getStorageKey(state.fileName), JSON.stringify(toSave));
+    tryWrite(toSave);
   } catch {
-    // Ignore storage quota errors silently
+    // If localStorage quota is tight because of multiple historical revision BOM snapshots,
+    // keep only the active comparison baseline + newest snapshot and retry.
+    try {
+      if (toSave.revisionState && toSave.revisionState.history.length > 2) {
+        const baselineId = toSave.revisionState.compareBaselineId;
+        const newest = toSave.revisionState.history[toSave.revisionState.history.length - 1];
+        const kept = toSave.revisionState.history.filter(
+          (h) => h.id === baselineId || h.id === newest.id
+        );
+        tryWrite({
+          ...toSave,
+          revisionState: {
+            ...toSave.revisionState,
+            history: kept,
+          },
+        });
+      }
+    } catch {
+      // Ignore persistent storage quota errors
+    }
   }
 }
 
@@ -194,6 +277,7 @@ export function sanitizeStateForScope(
     ...state,
     scope: 'global',
     fileName: '*',
+    revisionState: undefined,
     savedFilters: (state.savedFilters || []).filter((f) => f.groupMode === 'by_part'),
     beistellConfig: {
       ...state.beistellConfig,

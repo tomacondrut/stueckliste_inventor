@@ -6,10 +6,13 @@ import type {
   AggregatedFastener,
   AssemblyBeistellGroup,
   BeistellteilConfig,
+  DiffSegment,
   FastenerConfig,
   LieferabstimmungSupplierGroup,
   ParsedBom,
   PdfExportOptions,
+  RevisionState,
+  RowDiffInfo,
   SavedFilter,
   SortMode,
 } from '../types/bom';
@@ -31,8 +34,17 @@ import {
   getItemBuyerId,
   getPhantomContainedParts,
   isItemPhantomAssembly,
+  normalizeBeistellConfig,
   roundQty,
 } from './bomParser';
+import {
+  buildExportFileName,
+  computeTableRowsDiff,
+  createInitialRevisionState,
+  formatRevisionDisplay,
+  getActiveBaselineEntry,
+  reconstructBomFromSnapshot,
+} from './revisionDiff';
 
 function runAutoTable(doc: jsPDF, opts: UserOptions): void {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -101,6 +113,103 @@ function computeFitColumnWidth(
   return Math.min(maxMm, Math.max(minMm, Math.ceil(widest + padMm)));
 }
 
+const REV_YELLOW_BG: [number, number, number] = [254, 240, 138]; // #FEF08A crisp highlight yellow
+const REV_RED_TEXT: [number, number, number] = [220, 38, 38]; // #DC2626 crisp red
+
+/**
+ * Draws mixed unchanged (dark) + changed (bold red) text segments inside a jspdf-autotable cell
+ * with word wrapping and alignment support.
+ */
+function drawRichTextInPdfCell(
+  doc: jsPDF,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  cell: any,
+  segments: DiffSegment[],
+  normalColor: [number, number, number],
+  normalStyle: 'normal' | 'bold' | 'italic'
+): void {
+  const fontSize: number = cell.styles.fontSize || 7.6;
+  const halign: string = cell.styles.halign || 'left';
+  const padLeft: number = cell.padding('left');
+  const padRight: number = cell.padding('right');
+  const padTop: number = cell.padding('top');
+  const availWidth = Math.max(4, cell.width - padLeft - padRight);
+  const scale = doc.internal.scaleFactor || 2.83464567;
+  const fontMm = fontSize / scale;
+  const lineHeight = fontMm * 1.18;
+
+  interface Run {
+    text: string;
+    changed: boolean;
+    width: number;
+  }
+
+  const measure = (text: string, changed: boolean): number => {
+    doc.setFont('helvetica', changed ? 'bold' : normalStyle);
+    doc.setFontSize(fontSize);
+    return doc.getTextWidth(text);
+  };
+
+  const visualLines: Run[][] = [];
+  let currentLine: Run[] = [];
+  let currentWidth = 0;
+
+  const pushLine = () => {
+    visualLines.push(currentLine);
+    currentLine = [];
+    currentWidth = 0;
+  };
+
+  for (const seg of segments) {
+    const cleanText = sanitizePdfText(seg.text);
+    const partsByNewline = cleanText.split('\n');
+    partsByNewline.forEach((part, nlIdx) => {
+      if (nlIdx > 0) pushLine();
+      if (!part) return;
+      const pieces = part.match(/\S+|\s+/g) || [part];
+      for (const piece of pieces) {
+        const w = measure(piece, seg.changed);
+        if (currentLine.length > 0 && currentWidth + w > availWidth && piece.trim().length > 0) {
+          pushLine();
+        }
+        if (currentLine.length === 0 && piece.trim().length === 0) continue;
+        currentLine.push({ text: piece, changed: seg.changed, width: w });
+        currentWidth += w;
+      }
+    });
+  }
+  if (currentLine.length > 0 || visualLines.length === 0) {
+    visualLines.push(currentLine);
+  }
+
+  let y = cell.y + padTop + fontMm * 0.85;
+  const maxY = cell.y + cell.height - 0.3;
+
+  for (const line of visualLines) {
+    if (y > maxY + 0.5) break;
+    const totalLineW = line.reduce((s, r) => s + r.width, 0);
+    let x = cell.x + padLeft;
+    if (halign === 'right') {
+      x = cell.x + cell.width - padRight - totalLineW;
+    } else if (halign === 'center') {
+      x = cell.x + padLeft + Math.max(0, (availWidth - totalLineW) / 2);
+    }
+
+    for (const run of line) {
+      doc.setFont('helvetica', run.changed ? 'bold' : normalStyle);
+      doc.setFontSize(fontSize);
+      if (run.changed) {
+        doc.setTextColor(...REV_RED_TEXT);
+      } else {
+        doc.setTextColor(...normalColor);
+      }
+      doc.text(run.text, x, y);
+      x += run.width;
+    }
+    y += lineHeight;
+  }
+}
+
 export interface PdfExportContext {
   bom: ParsedBom;
   beistellConfig: BeistellteilConfig;
@@ -113,6 +222,7 @@ export interface PdfExportContext {
   sortMode: SortMode;
   currentDepthSlider: number;
   expandedIds: Set<string>;
+  revisionState?: RevisionState;
 }
 
 export function generateSupplierPdf(
@@ -131,6 +241,18 @@ export function generateSupplierPdf(
   const contentWidth = pageWidth - marginX * 2;
 
   const effectiveListSort = options.listSortMode ?? ctx.sortMode;
+  const revState = ctx.revisionState ?? createInitialRevisionState();
+  const revDisplay =
+    revState.released && revState.currentRevision.trim()
+      ? formatRevisionDisplay(revState.currentRevision)
+      : '';
+  const baselineEntry = getActiveBaselineEntry(revState);
+  const baselineBom = baselineEntry ? reconstructBomFromSnapshot(baselineEntry.snapshot) : null;
+  const baselineBeistell = baselineEntry
+    ? normalizeBeistellConfig(baselineEntry.snapshot.beistellConfig)
+    : null;
+  const baselineFastener = baselineEntry ? baselineEntry.snapshot.fastenerConfig : null;
+  const baselineIncludeDoc = baselineEntry ? baselineEntry.snapshot.includeDoc : ctx.includeDoc;
 
   const aggregated: AggregatedBeistellteil[] = buildAggregatedBeistellteile(
     ctx.bom,
@@ -237,7 +359,7 @@ export function generateSupplierPdf(
   let cursorY = 10;
 
   // --- Top Header Banner (STAG Corporate Design with Logo) ---
-  const headerH = 22;
+  const headerH = revDisplay ? 26 : 22;
   doc.setFillColor(255, 255, 255);
   doc.rect(marginX, cursorY, contentWidth, headerH, 'F');
   // Bottom STAG Petrol signature bar
@@ -273,20 +395,43 @@ export function generateSupplierPdf(
   doc.setFontSize(9.5);
   doc.setTextColor(...stagPetrolDark);
   const projText = sanitizePdfText(options.projectTitle || ctx.bom.fileName);
-  doc.text(doc.splitTextToSize(projText, titleMaxW)[0] || projText, marginX, cursorY + 13.2);
+  doc.text(doc.splitTextToSize(projText, titleMaxW)[0] || projText, marginX, cursorY + 12.8);
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.2);
-  doc.setTextColor(...slateMuted);
-  const subMetaParts = [`Datum: ${options.dateStr}`];
-  if (options.orderNumber) subMetaParts.push(`Auftrag / Ref.: ${options.orderNumber}`);
-  doc.text(sanitizePdfText(subMetaParts.join('   |   ')), marginX, cursorY + 18.2);
+  if (revDisplay) {
+    // Revision printed directly ABOVE Datum on the cover/header!
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.8);
+    doc.setTextColor(...primaryDark);
+    const revLine = baselineEntry
+      ? `Revision: ${revDisplay}   (Vergleichsbasis: ${formatRevisionDisplay(baselineEntry.revision)})`
+      : `Revision: ${revDisplay}`;
+    doc.text(sanitizePdfText(revLine), marginX, cursorY + 17.6);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.2);
+    doc.setTextColor(...slateMuted);
+    const subMetaParts = [`Datum: ${options.dateStr}`];
+    if (options.orderNumber) subMetaParts.push(`Auftrag / Ref.: ${options.orderNumber}`);
+    doc.text(sanitizePdfText(subMetaParts.join('   |   ')), marginX, cursorY + 22.2);
+  } else {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.2);
+    doc.setTextColor(...slateMuted);
+    const subMetaParts = [`Datum: ${options.dateStr}`];
+    if (options.orderNumber) subMetaParts.push(`Auftrag / Ref.: ${options.orderNumber}`);
+    doc.text(sanitizePdfText(subMetaParts.join('   |   ')), marginX, cursorY + 18.2);
+  }
 
   cursorY += headerH + 4;
 
   // --- Metadata & Summary Box ---
   if (options.includeSummaryHeader) {
     const metaItems: [string, string][] = [];
+    if (revDisplay) {
+      metaItems.push(['Revision:', revDisplay]);
+    }
+    metaItems.push(['Datum:', options.dateStr]);
+    if (options.orderNumber) metaItems.push(['Auftrag / Ref.:', options.orderNumber]);
     if (options.supplierName) metaItems.push(['Lieferant:', options.supplierName]);
     if (options.authorName) metaItems.push(['Bearbeiter:', options.authorName]);
     metaItems.push(['Quelldatei:', ctx.bom.fileName]);
@@ -421,7 +566,88 @@ export function generateSupplierPdf(
       doc.text(noteLines, marginX + 4, cursorY + 5);
       cursorY += noteH + 5;
     }
+
+    if (baselineEntry) {
+      doc.setFillColor(...REV_YELLOW_BG);
+      doc.setDrawColor(202, 138, 4);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(marginX, cursorY, contentWidth, 7.5, 1.2, 1.2, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.8);
+      doc.setTextColor(120, 53, 15);
+      const legendPrefix = sanitizePdfText(
+        `Revisionsvergleich gegen ${formatRevisionDisplay(baselineEntry.revision)}: Gelb markierte Zeilen wurden geändert/ergänzt; geänderte Werte & Textteile sind `
+      );
+      doc.text(legendPrefix, marginX + 3.5, cursorY + 4.9);
+      const prefixW = doc.getTextWidth(legendPrefix);
+      doc.setTextColor(...REV_RED_TEXT);
+      doc.text('ROT hervorgehoben.', marginX + 3.5 + prefixW, cursorY + 4.9);
+      cursorY += 10.5;
+    }
   }
+
+  // Helper: wraps autoTable hooks to paint yellow row fills & red per-substring diffs cleanly
+  const createDiffTableHooks = (
+    rowDiffs: RowDiffInfo[],
+    baseDidParseCell?: UserOptions['didParseCell']
+  ): Pick<UserOptions, 'didParseCell' | 'willDrawCell' | 'didDrawCell'> => {
+    const pendingRichCells = new Map<
+      string,
+      {
+        segments: DiffSegment[];
+        normalColor: [number, number, number];
+        normalStyle: 'normal' | 'bold' | 'italic';
+      }
+    >();
+
+    return {
+      didParseCell: (data) => {
+        if (baseDidParseCell) baseDidParseCell(data);
+        if (data.section !== 'body') return;
+        const rDiff = rowDiffs[data.row.index];
+        if (!rDiff || !rDiff.rowChanged) return;
+
+        data.cell.styles.fillColor = REV_YELLOW_BG;
+
+        const cDiff = rDiff.cells[data.column.index];
+        if (cDiff && cDiff.changed) {
+          if (cDiff.allChanged) {
+            data.cell.styles.textColor = REV_RED_TEXT;
+            data.cell.styles.fontStyle = 'bold';
+          } else {
+            const tc = data.cell.styles.textColor;
+            const normalColor: [number, number, number] =
+              Array.isArray(tc) && tc.length === 3
+                ? [Number(tc[0]), Number(tc[1]), Number(tc[2])]
+                : primaryDark;
+            const fs = data.cell.styles.fontStyle;
+            const normalStyle: 'normal' | 'bold' | 'italic' =
+              fs === 'bold' || fs === 'italic' ? fs : 'normal';
+            pendingRichCells.set(`${data.row.index}:${data.column.index}`, {
+              segments: cDiff.segments,
+              normalColor,
+              normalStyle,
+            });
+          }
+        }
+      },
+      willDrawCell: (data) => {
+        if (data.section !== 'body') return;
+        const key = `${data.row.index}:${data.column.index}`;
+        if (pendingRichCells.has(key)) {
+          data.cell.text = [];
+        }
+      },
+      didDrawCell: (data) => {
+        if (data.section !== 'body') return;
+        const key = `${data.row.index}:${data.column.index}`;
+        const rich = pendingRichCells.get(key);
+        if (rich) {
+          drawRichTextInPdfCell(doc, data.cell, rich.segments, rich.normalColor, rich.normalStyle);
+        }
+      },
+    };
+  };
 
   let sectionCounter = 0;
 
@@ -518,6 +744,51 @@ export function generateSupplierPdf(
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       cursorY = ((doc as any).lastAutoTable?.finalY ?? cursorY) + 7;
+
+      // Baseline map for Lieferabstimmung diffing (supplierKey -> itemKey -> cells)
+      const baseLieferBySup = new Map<string, Map<string, string[]>>();
+      if (baselineBom && baselineBeistell) {
+        const baseGroups = buildLieferabstimmungGroups(
+          baselineBom,
+          baselineBeistell,
+          baselineIncludeDoc,
+          effectiveListSort,
+          options.lieferabstimmungExplodeAssemblies,
+          options.selectedBuyerIds,
+          options.selectedCategoryIds
+        );
+        for (const bg of baseGroups) {
+          const supKey = bg.buyerId ?? UNASSIGNED_BUYER_ID;
+          const m = new Map<string, string[]>();
+          bg.items.forEach((it, idx) => {
+            const cat = getCategoryById(baselineBeistell, it.categoryId);
+            const bez1Label = it.isAssembly
+              ? `${it.bezeichnung1 || '-'} [Komplett-BG]`
+              : it.bezeichnung1 || '-';
+            const row = [
+              String(idx + 1),
+              sanitizePdfText(cat ? cat.name : 'Ohne Kategorie'),
+              sanitizePdfText(it.bauteilnummer || '-'),
+              sanitizePdfText(bez1Label),
+              sanitizePdfText(it.bezeichnung2 || ''),
+              sanitizePdfText(it.beschreibung || ''),
+              formatQty(it.totalAnzahl),
+            ];
+            if (options.includeInstallationLocation) {
+              row.push(
+                sanitizePdfText(
+                  it.usages
+                    .map((u) => `Pos ${u.item.objekt} (${formatQty(u.totalAnzahl)} Stk): ${u.parentLabel}`)
+                    .join('\n')
+                )
+              );
+            }
+            row.push(sanitizePdfText(it.note || ''));
+            m.set(it.key, row);
+          });
+          baseLieferBySup.set(supKey, m);
+        }
+      }
 
       // Detailed table per supplier
       lieferabstimmungGroups.forEach((group, gIdx) => {
@@ -647,6 +918,21 @@ export function generateSupplierPdf(
           };
         }
 
+        const supKey = group.buyerId ?? UNASSIGNED_BUYER_ID;
+        const supBaseMap = baselineBom ? (baseLieferBySup.get(supKey) ?? new Map<string, string[]>()) : null;
+        const supRowDiffs = computeTableRowsDiff(
+          supBaseMap,
+          group.items.map((it, idx) => ({ key: it.key, cells: body[idx] })),
+          new Set([0]),
+          new Set([2, 6])
+        );
+        const supDiffHooks = createDiffTableHooks(supRowDiffs, (data) => {
+          if (data.section === 'body' && data.column.index === 1) {
+            const cRgb = catColorsPerRow[data.row.index];
+            data.cell.styles.textColor = cRgb ?? slateMuted;
+          }
+        });
+
         runAutoTable(doc, {
           startY: cursorY,
           margin: { left: marginX, right: marginX, bottom: 14 },
@@ -672,12 +958,7 @@ export function generateSupplierPdf(
             fillColor: [248, 250, 250],
           },
           columnStyles: supColumnStyles,
-          didParseCell: (data) => {
-            if (data.section === 'body' && data.column.index === 1) {
-              const cRgb = catColorsPerRow[data.row.index];
-              data.cell.styles.textColor = cRgb ?? slateMuted;
-            }
-          },
+          ...supDiffHooks,
         });
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -826,6 +1107,80 @@ export function generateSupplierPdf(
         };
       }
 
+      // Baseline diff for Aggregated Beistellteile
+      let baseAggMap: Map<string, string[]> | null = null;
+      if (baselineBom && baselineBeistell) {
+        baseAggMap = new Map<string, string[]>();
+        const baseAggList = buildAggregatedBeistellteile(
+          baselineBom,
+          baselineBeistell,
+          baselineIncludeDoc,
+          effectiveListSort,
+          options.selectedBuyerIds,
+          options.selectedCategoryIds
+        );
+        baseAggList.forEach((agg, idx) => {
+          const buyer = getBuyerById(baselineBeistell, agg.buyerId);
+          const cat = getCategoryById(baselineBeistell, agg.categoryId);
+          const bez1Label = agg.isPhantom
+            ? `${agg.bezeichnung1 || '-'} [Phantombaugruppe]`
+            : agg.isAssembly
+              ? `${agg.bezeichnung1 || '-'} [Komplett-BG]`
+              : agg.bezeichnung1 || '-';
+          const row = [
+            String(idx + 1),
+            sanitizePdfText(agg.bauteilnummer || '-'),
+            sanitizePdfText(bez1Label),
+            sanitizePdfText(agg.bezeichnung2 || ''),
+            sanitizePdfText(agg.beschreibung || ''),
+          ];
+          if (showBuyer) row.push(sanitizePdfText(buyer ? buyer.name : '-'));
+          row.push(sanitizePdfText(cat ? cat.name : '-'), formatQty(agg.totalAnzahl));
+          if (showLoc) {
+            const usageLinesList = agg.usages.map(
+              (u) => `Pos ${u.item.objekt} (${formatQty(u.totalAnzahl)} Stk): ${u.parentLabel}`
+            );
+            if (agg.subsumedUsages.length > 0) {
+              const subStr = agg.subsumedUsages
+                .map(
+                  (s) =>
+                    `Pos ${s.item.objekt} in BG ${s.coveredByAncestor.objekt} (${formatQty(s.totalAnzahl)} Stk)`
+                )
+                .join(', ');
+              usageLinesList.push(`[Nicht doppelt gezählt - in Beistell-BG: ${subStr}]`);
+            }
+            row.push(sanitizePdfText(usageLinesList.join('\n')));
+          }
+          const phantomNoteText =
+            agg.isPhantom && agg.phantomChildren.length > 0
+              ? formatPhantomContainedPartsText(agg.phantomChildren, true)
+              : '';
+          row.push(sanitizePdfText([agg.note, phantomNoteText].filter(Boolean).join('\n')));
+          baseAggMap!.set(agg.key, row);
+        });
+      }
+      const aggRowDiffs = computeTableRowsDiff(
+        baseAggMap,
+        aggregated.map((agg, idx) => ({ key: agg.key, cells: body[idx] })),
+        new Set([0]),
+        new Set([1, qtyColIdx])
+      );
+      const aggDiffHooks = createDiffTableHooks(aggRowDiffs, (data) => {
+        if (data.section === 'body') {
+          if (phantomAggRowIndices.has(data.row.index)) {
+            data.cell.styles.textColor = phantomText;
+            data.cell.styles.fillColor = phantomBg;
+            data.cell.styles.fontStyle = 'italic';
+          } else if (buyerColIdx >= 0 && data.column.index === buyerColIdx) {
+            const rgb = buyerColorsPerRow[data.row.index];
+            data.cell.styles.textColor = rgb ?? slateMuted;
+          } else if (data.column.index === catColIdx) {
+            const rgb = catColorsPerRow[data.row.index];
+            data.cell.styles.textColor = rgb ?? slateMuted;
+          }
+        }
+      });
+
       runAutoTable(doc, {
         startY: cursorY,
         margin: { left: marginX, right: marginX, bottom: 14 },
@@ -851,21 +1206,7 @@ export function generateSupplierPdf(
           fillColor: [255, 251, 235],
         },
         columnStyles,
-        didParseCell: (data) => {
-          if (data.section === 'body') {
-            if (phantomAggRowIndices.has(data.row.index)) {
-              data.cell.styles.textColor = phantomText;
-              data.cell.styles.fillColor = phantomBg;
-              data.cell.styles.fontStyle = 'italic';
-            } else if (buyerColIdx >= 0 && data.column.index === buyerColIdx) {
-              const rgb = buyerColorsPerRow[data.row.index];
-              data.cell.styles.textColor = rgb ?? slateMuted;
-            } else if (data.column.index === catColIdx) {
-              const rgb = catColorsPerRow[data.row.index];
-              data.cell.styles.textColor = rgb ?? slateMuted;
-            }
-          }
-        },
+        ...aggDiffHooks,
       });
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -894,6 +1235,54 @@ export function generateSupplierPdf(
       const showLoc = options.includeInstallationLocation;
       const showBuyer = options.includeBuyerColumn;
       const isRolledUp = options.byAssemblySummaryLevel > 0;
+
+      // Baseline map for By-Assembly diffing (assemblyId -> entryRowKey -> cells)
+      const baseByAsmMap = new Map<string, Map<string, string[]>>();
+      if (baselineBom && baselineBeistell) {
+        const baseAsmGroups = buildBeistellteileByAssembly(
+          baselineBom,
+          baselineBeistell,
+          baselineIncludeDoc,
+          effectiveListSort,
+          options.byAssemblySummaryLevel,
+          options.selectedBuyerIds,
+          options.selectedCategoryIds
+        );
+        for (const bg of baseAsmGroups) {
+          const m = new Map<string, string[]>();
+          bg.entries.forEach((entry, eIdx) => {
+            const buyer = getBuyerById(baselineBeistell, entry.buyerId);
+            const cat = getCategoryById(baselineBeistell, entry.categoryId);
+            const asmSuffix = entry.isPhantom
+              ? ' [Phantombaugruppe]'
+              : entry.isCompleteAssembly
+                ? ' [Komplett-BG]'
+                : '';
+            const row = [
+              isRolledUp ? String(eIdx + 1) : sanitizePdfText(entry.item.objekt),
+              sanitizePdfText(entry.item.bauteilnummer || '-'),
+              sanitizePdfText(
+                `${entry.item.bezeichnung1}${asmSuffix}${entry.item.bezeichnung2 ? ' - ' + entry.item.bezeichnung2 : ''}`
+              ),
+              sanitizePdfText(entry.item.beschreibung || ''),
+            ];
+            if (showBuyer) row.push(sanitizePdfText(buyer ? buyer.name : '-'));
+            row.push(sanitizePdfText(cat ? cat.name : '-'));
+            if (showLoc) row.push(sanitizePdfText(entry.relativePath));
+            const phantomNoteText =
+              entry.isPhantom && entry.phantomChildren.length > 0
+                ? formatPhantomContainedPartsText(entry.phantomChildren, true)
+                : '';
+            row.push(
+              formatQty(entry.anzahlPerAssembly),
+              formatQty(entry.totalAnzahl),
+              sanitizePdfText([entry.note, phantomNoteText].filter(Boolean).join('\n'))
+            );
+            m.set(entry.rowKey, row);
+          });
+          baseByAsmMap.set(bg.assemblyItem.id, m);
+        }
+      }
 
       for (const group of byAssembly) {
         if (cursorY > pageHeight - 36) {
@@ -1043,6 +1432,31 @@ export function generateSupplierPdf(
           columnStyles[buyerColIdx] = { cellWidth: buyerColWidth, fontStyle: 'bold' };
         }
 
+        const grpBaseMap = baselineBom
+          ? (baseByAsmMap.get(group.assemblyItem.id) ?? new Map<string, string[]>())
+          : null;
+        const asmRowDiffs = computeTableRowsDiff(
+          grpBaseMap,
+          group.entries.map((entry, eIdx) => ({ key: entry.rowKey, cells: body[eIdx] })),
+          isRolledUp ? new Set([0]) : new Set(),
+          new Set([1, qtyBgIdx, qtyTotalIdx])
+        );
+        const asmDiffHooks = createDiffTableHooks(asmRowDiffs, (data) => {
+          if (data.section === 'body') {
+            if (phantomAsmRowIndices.has(data.row.index)) {
+              data.cell.styles.textColor = phantomText;
+              data.cell.styles.fillColor = phantomBg;
+              data.cell.styles.fontStyle = 'italic';
+            } else if (buyerColIdx >= 0 && data.column.index === buyerColIdx) {
+              const rgb = buyerColorsPerRow[data.row.index];
+              data.cell.styles.textColor = rgb ?? slateMuted;
+            } else if (data.column.index === catColIdx) {
+              const rgb = catColorsPerRow[data.row.index];
+              data.cell.styles.textColor = rgb ?? slateMuted;
+            }
+          }
+        });
+
         runAutoTable(doc, {
           startY: cursorY,
           margin: { left: marginX, right: marginX, bottom: 14 },
@@ -1064,21 +1478,7 @@ export function generateSupplierPdf(
             fontSize: 7.5,
           },
           columnStyles,
-          didParseCell: (data) => {
-            if (data.section === 'body') {
-              if (phantomAsmRowIndices.has(data.row.index)) {
-                data.cell.styles.textColor = phantomText;
-                data.cell.styles.fillColor = phantomBg;
-                data.cell.styles.fontStyle = 'italic';
-              } else if (buyerColIdx >= 0 && data.column.index === buyerColIdx) {
-                const rgb = buyerColorsPerRow[data.row.index];
-                data.cell.styles.textColor = rgb ?? slateMuted;
-              } else if (data.column.index === catColIdx) {
-                const rgb = catColorsPerRow[data.row.index];
-                data.cell.styles.textColor = rgb ?? slateMuted;
-              }
-            }
-          },
+          ...asmDiffHooks,
         });
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1170,6 +1570,46 @@ export function generateSupplierPdf(
         };
       }
 
+      let baseFastMap: Map<string, string[]> | null = null;
+      if (baselineBom && baselineBeistell && baselineFastener) {
+        baseFastMap = new Map<string, string[]>();
+        const baseFastList = buildAggregatedFasteners(
+          baselineBom,
+          baselineFastener,
+          baselineBeistell,
+          baselineIncludeDoc,
+          effectiveListSort
+        );
+        baseFastList.forEach((f, idx) => {
+          const row = [
+            String(idx + 1),
+            sanitizePdfText(f.bauteilnummer || '-'),
+            sanitizePdfText(f.bezeichnung1 || '-'),
+            sanitizePdfText(f.bezeichnung2 || ''),
+            sanitizePdfText(f.beschreibung || ''),
+            formatQty(f.totalAnzahl),
+          ];
+          if (showLoc) {
+            const usageLines = f.usages
+              .map(
+                (u) =>
+                  `Pos ${u.item.objekt} (${formatQty(u.totalAnzahl)} Stk${u.coveredByBeistellBg ? ', in BG ' + u.coveredByBeistellBg.objekt : ''}): ${u.parentLabel}`
+              )
+              .join('\n');
+            row.push(sanitizePdfText(usageLines));
+          }
+          row.push(sanitizePdfText(f.note || ''));
+          baseFastMap!.set(f.key, row);
+        });
+      }
+      const fastRowDiffs = computeTableRowsDiff(
+        baseFastMap,
+        fasteners.map((f, idx) => ({ key: f.key, cells: body[idx] })),
+        new Set([0]),
+        new Set([1, 5])
+      );
+      const fastDiffHooks = createDiffTableHooks(fastRowDiffs);
+
       runAutoTable(doc, {
         startY: cursorY,
         margin: { left: marginX, right: marginX, bottom: 14 },
@@ -1195,6 +1635,7 @@ export function generateSupplierPdf(
           fillColor: stagPetrolSoft,
         },
         columnStyles,
+        ...fastDiffHooks,
       });
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1312,6 +1753,109 @@ export function generateSupplierPdf(
       25
     );
 
+    // Baseline map for Full BOM diffing (itemId -> cells)
+    let baseBomMap: Map<string, string[]> | null = null;
+    if (baselineBom && baselineBeistell) {
+      baseBomMap = new Map<string, string[]>();
+      const baseEval = evaluateFilterVisibility(
+        baselineBom,
+        baselineIncludeDoc,
+        options.fullBomRespectCurrentFilters ? ctx.savedFilters : [],
+        options.fullBomRespectCurrentFilters ? ctx.quickSearch : '',
+        options.fullBomRespectCurrentFilters ? ctx.onlyBeistellteile : false,
+        baselineBeistell,
+        options.fullBomRespectCurrentFilters ? (ctx.bomBuyerFilter ?? null) : null
+      );
+      const baseExp = options.fullBomRespectCurrentDepth
+        ? getExpandedIdsForDepth(baselineBom, ctx.currentDepthSlider)
+        : getExpandedIdsForDepth(baselineBom, baselineBom.maxDepth);
+      const baseAllFlat = buildFlattenedTree(
+        baselineBom,
+        baseEval.visibleIds,
+        baseEval.contextOnlyIds,
+        baseExp,
+        'numbering',
+        baselineBeistell,
+        !options.fullBomRespectCurrentDepth
+      );
+      const baseFlat = options.fullBomHideChildrenOfBeistellBg
+        ? baseAllFlat.filter((r) => r.coveredByBeistellAncestor === null)
+        : baseAllFlat;
+      for (const row of baseFlat) {
+        const isB = row.isBeistellteil;
+        const isPhantomRow =
+          isB && row.hasVisibleChildren && isItemPhantomAssembly(row.item, baselineBeistell);
+        const buyer =
+          isB && options.includeBuyerColumn
+            ? getBuyerById(baselineBeistell, getItemBuyerId(row.item, baselineBeistell))
+            : null;
+        const indent = row.item.depth > 1 ? '  '.repeat(row.item.depth - 1) + '|- ' : '';
+        const baseTag = isPhantomRow
+          ? 'PHANTOM-BG'
+          : row.hasVisibleChildren
+            ? 'BEISTELL-BG'
+            : 'BEISTELLTEIL';
+        const statusLabel = isB
+          ? buyer
+            ? `${baseTag}\n(${buyer.name})`
+            : baseTag
+          : row.coveredByBeistellAncestor
+            ? `in BG ${row.coveredByBeistellAncestor.objekt}`
+            : row.hasBeistellteilDescendant
+              ? 'enthält BT'
+              : '';
+        const baseNote = getBeistellteilNote(row.item, baselineBeistell);
+        const phantomNote = isPhantomRow
+          ? formatPhantomContainedPartsText(
+              getPhantomContainedParts([row.item], baselineBom, baselineBeistell, baselineIncludeDoc),
+              true
+            )
+          : '';
+        baseBomMap.set(row.item.id, [
+          sanitizePdfText(`${indent}${row.item.objekt}`),
+          sanitizePdfText(row.item.bauteilnummer || '-'),
+          formatQty(row.item.anzahl),
+          formatQty(row.item.totalAnzahl),
+          sanitizePdfText(row.item.bezeichnung1 || ''),
+          sanitizePdfText(row.item.bezeichnung2 || ''),
+          sanitizePdfText(row.item.beschreibung || ''),
+          sanitizePdfText(statusLabel),
+          sanitizePdfText([baseNote, phantomNote].filter(Boolean).join('\n')),
+        ]);
+      }
+    }
+    const bomRowDiffs = computeTableRowsDiff(
+      baseBomMap,
+      flatRows.map((row, idx) => ({ key: row.item.id, cells: body[idx] })),
+      new Set(),
+      new Set([0, 1, 2, 3])
+    );
+    const bomDiffHooks = createDiffTableHooks(bomRowDiffs, (data) => {
+      if (data.section === 'body') {
+        if (phantomBomRowIndices.has(data.row.index)) {
+          data.cell.styles.fillColor = phantomBg;
+          data.cell.styles.textColor = phantomText;
+          data.cell.styles.fontStyle = 'italic';
+        } else if (beistellRowIndices.has(data.row.index)) {
+          data.cell.styles.fillColor = amberBg;
+          data.cell.styles.textColor = [120, 53, 15];
+          if (data.column.index === 0 || data.column.index === 1 || data.column.index === 7) {
+            data.cell.styles.fontStyle = 'bold';
+          }
+        } else if (coveredByBgRowIndices.has(data.row.index)) {
+          data.cell.styles.fillColor = [255, 251, 235];
+          data.cell.styles.textColor = [120, 113, 108];
+          if (data.column.index === 7) {
+            data.cell.styles.fontStyle = 'italic';
+            data.cell.styles.textColor = amberText;
+          }
+        } else if (hasChildBeistellIndices.has(data.row.index) && data.column.index === 7) {
+          data.cell.styles.textColor = amberBorder;
+          data.cell.styles.fontStyle = 'italic';
+        }
+      }
+    });
+
     runAutoTable(doc, {
       startY: cursorY,
       margin: { left: marginX, right: marginX, bottom: 14 },
@@ -1351,31 +1895,7 @@ export function generateSupplierPdf(
         3: { cellWidth: 13, halign: 'right' },
         7: { cellWidth: options.includeBuyerColumn ? 27 : 22, halign: 'center' },
       },
-      didParseCell: (data) => {
-        if (data.section === 'body') {
-          if (phantomBomRowIndices.has(data.row.index)) {
-            data.cell.styles.fillColor = phantomBg;
-            data.cell.styles.textColor = phantomText;
-            data.cell.styles.fontStyle = 'italic';
-          } else if (beistellRowIndices.has(data.row.index)) {
-            data.cell.styles.fillColor = amberBg;
-            data.cell.styles.textColor = [120, 53, 15];
-            if (data.column.index === 0 || data.column.index === 1 || data.column.index === 7) {
-              data.cell.styles.fontStyle = 'bold';
-            }
-          } else if (coveredByBgRowIndices.has(data.row.index)) {
-            data.cell.styles.fillColor = [255, 251, 235];
-            data.cell.styles.textColor = [120, 113, 108];
-            if (data.column.index === 7) {
-              data.cell.styles.fontStyle = 'italic';
-              data.cell.styles.textColor = amberText;
-            }
-          } else if (hasChildBeistellIndices.has(data.row.index) && data.column.index === 7) {
-            data.cell.styles.textColor = amberBorder;
-            data.cell.styles.fontStyle = 'italic';
-          }
-        }
-      },
+      ...bomDiffHooks,
     });
   }
 
@@ -1392,7 +1912,7 @@ export function generateSupplierPdf(
     doc.setTextColor(...slateMuted);
     doc.text(
       sanitizePdfText(
-        `${options.projectTitle || ctx.bom.fileName}${options.supplierName ? '  |  Lieferant: ' + options.supplierName : ''}`
+        `${options.projectTitle || ctx.bom.fileName}${revDisplay ? '  |  ' + revDisplay : ''}${options.supplierName ? '  |  Lieferant: ' + options.supplierName : ''}`
       ),
       marginX,
       pageHeight - 5.8
@@ -1402,17 +1922,12 @@ export function generateSupplierPdf(
     });
   }
 
-  const safeFileBase = (options.projectTitle || ctx.bom.fileName)
-    .replace(/\.xlsx?$/i, '')
-    .replace(/[^a-zA-Z0-9äöüÄÖÜß_-]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 80);
-  const suffix = isLieferabstimmungOnlyReport
-    ? '_Lieferabstimmung_nach_Lieferanten.pdf'
-    : isFastenerOnlyReport
-      ? '_Befestigungsmaterial_Schraubenliste.pdf'
-      : !options.includeBuyerColumn
-        ? '_Bandhersteller_Beistellteile.pdf'
-        : '_Beistellteile_Lieferantenuebersicht.pdf';
-  doc.save(`${safeFileBase}${suffix}`);
+  const outFileName = buildExportFileName(
+    options.projectTitle,
+    ctx.bom.fileName,
+    options,
+    revState,
+    'pdf'
+  );
+  doc.save(outFileName);
 }

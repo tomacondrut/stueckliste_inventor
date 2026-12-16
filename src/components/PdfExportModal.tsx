@@ -1,7 +1,20 @@
 import React, { useState } from 'react';
-import { FileDown, FileSpreadsheet, X, Users, Tags } from 'lucide-react';
-import type { Buyer, Category, FastenerScopeMode, PdfExportOptions, SortMode } from '../types/bom';
+import { FileDown, FileSpreadsheet, X, Users, Tags, GitBranch } from 'lucide-react';
+import type {
+  Buyer,
+  Category,
+  FastenerScopeMode,
+  PdfExportOptions,
+  PersistedExportMeta,
+  RevisionState,
+  SortMode,
+} from '../types/bom';
 import { UNASSIGNED_BUYER_ID, UNASSIGNED_CATEGORY_ID } from '../utils/bomParser';
+import {
+  buildExportFileName,
+  formatRevisionDisplay,
+  getActiveBaselineEntry,
+} from '../utils/revisionDiff';
 
 export type PdfModalPreset = 'bandhersteller' | 'supplier' | 'lieferabstimmung' | 'fasteners';
 
@@ -22,6 +35,9 @@ interface PdfExportModalProps {
   currentDepthSlider: number;
   activeFiltersCount: number;
   includeDoc: boolean;
+  revisionState: RevisionState;
+  savedExportMeta: PersistedExportMeta;
+  onUpdateExportMeta: (patch: Partial<PersistedExportMeta>) => void;
   onExportPdf: (options: PdfExportOptions) => void;
   onExportExcel: (options: PdfExportOptions) => void | Promise<void>;
   onClose: () => void;
@@ -44,6 +60,9 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   currentDepthSlider,
   activeFiltersCount,
   includeDoc,
+  revisionState,
+  savedExportMeta,
+  onUpdateExportMeta,
   onExportPdf,
   onExportExcel,
   onClose,
@@ -63,10 +82,10 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   const allCategoryKeys = [...categories.map((c) => c.id), UNASSIGNED_CATEGORY_ID];
 
   const buildInitialOptions = (p: PdfModalPreset): PdfExportOptions => ({
-    projectTitle: defaultProjectTitle.replace(/\.xlsx?$/i, ''),
-    orderNumber: '',
-    supplierName: '',
-    authorName: '',
+    projectTitle: savedExportMeta.projectTitle || defaultProjectTitle.replace(/\.xlsx?$/i, ''),
+    orderNumber: savedExportMeta.orderNumber || '',
+    supplierName: savedExportMeta.supplierName || '',
+    authorName: savedExportMeta.authorName || '',
     dateStr: todayStr,
     generalNote:
       p === 'bandhersteller'
@@ -125,7 +144,27 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
 
   const update = <K extends keyof PdfExportOptions>(key: K, val: PdfExportOptions[K]) => {
     setOptions((prev) => ({ ...prev, [key]: val }));
+    if (
+      key === 'orderNumber' ||
+      key === 'authorName' ||
+      key === 'supplierName' ||
+      key === 'projectTitle'
+    ) {
+      onUpdateExportMeta({ [key]: val as string });
+    }
   };
+
+  const baselineEntry = getActiveBaselineEntry(revisionState);
+  const activeRevDisplay = revisionState.released
+    ? formatRevisionDisplay(revisionState.currentRevision)
+    : '';
+  const previewBaseFileName = buildExportFileName(
+    options.projectTitle,
+    defaultProjectTitle,
+    options,
+    revisionState,
+    'xlsx'
+  ).replace(/\.xlsx$/i, '');
 
   const isBuyerChecked = (id: string) =>
     options.selectedBuyerIds === null || options.selectedBuyerIds.includes(id);
@@ -225,9 +264,46 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
 
           {/* Metadata */}
           <div>
-            <strong style={{ fontSize: 13, display: 'block', marginBottom: 8 }}>
-              Dokumentdaten
-            </strong>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                flexWrap: 'wrap',
+                marginBottom: 8,
+              }}
+            >
+              <strong style={{ fontSize: 13 }}>Dokumentdaten</strong>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  padding: '3px 9px',
+                  borderRadius: 999,
+                  background: revisionState.released ? '#e6f5f4' : '#f1f5f9',
+                  color: revisionState.released ? '#006f6d' : '#475569',
+                  border: `1px solid ${revisionState.released ? '#99dedc' : '#cbd5e1'}`,
+                }}
+              >
+                <GitBranch size={13} />
+                {revisionState.released ? (
+                  <>
+                    Revision: <strong>{activeRevDisplay}</strong>
+                    {baselineEntry && (
+                      <span style={{ fontWeight: 500, color: '#0f766e' }}>
+                        · Diff ggü. {formatRevisionDisplay(baselineEntry.revision)}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  'Revision: Entwurf (noch nicht freigegeben)'
+                )}
+              </span>
+            </div>
             <div className="form-grid">
               <div className="form-field full">
                 <label>Projekt / Anlagenbezeichnung</label>
@@ -762,6 +838,34 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
               <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
                 DOC-Nummern: <strong>{includeDoc ? 'Einbezogen' : 'Ausgeblendet'}</strong>
               </span>
+            </div>
+
+            <div
+              style={{
+                paddingTop: 8,
+                borderTop: '1px dashed var(--border)',
+                fontSize: 11.5,
+                color: 'var(--ink-secondary)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                flexWrap: 'wrap',
+              }}
+            >
+              <strong>Dateiname:</strong>
+              <code
+                style={{
+                  fontSize: 11.5,
+                  padding: '2px 7px',
+                  borderRadius: 5,
+                  background: '#ffffff',
+                  border: '1px solid var(--border)',
+                  color: 'var(--ink)',
+                  wordBreak: 'break-all',
+                }}
+              >
+                {previewBaseFileName}.xlsx / .pdf
+              </code>
             </div>
           </div>
         </div>

@@ -115,6 +115,68 @@ export interface BeistellteilConfig {
   allowDoubleCounting?: boolean;
 }
 
+export type RevisionScheme = 'numeric' | 'alphabetic';
+
+export interface CompactBomRow {
+  o: string;
+  bn: string;
+  q: number;
+  qr: string;
+  b1: string;
+  b2: string;
+  d: string;
+  ex?: Record<string, string>;
+}
+
+export interface RevisionSnapshot {
+  fileName: string;
+  sheetName: string;
+  extraHeaders: string[];
+  rows: CompactBomRow[];
+  includeDoc: boolean;
+  beistellConfig: BeistellteilConfig;
+  fastenerConfig: FastenerConfig;
+}
+
+export interface RevisionEntry {
+  id: string;
+  revision: string;
+  createdAt: number;
+  note: string;
+  snapshot: RevisionSnapshot;
+}
+
+export interface RevisionState {
+  released: boolean;
+  scheme: RevisionScheme;
+  currentRevision: string;
+  compareBaselineId: string | null;
+  history: RevisionEntry[];
+}
+
+export interface PersistedExportMeta {
+  orderNumber: string;
+  authorName: string;
+  supplierName: string;
+  projectTitle: string;
+}
+
+export interface DiffSegment {
+  text: string;
+  changed: boolean;
+}
+
+export interface RowDiffInfo {
+  status: 'unchanged' | 'added' | 'modified';
+  rowChanged: boolean;
+  /** Per-column diff info (same index as row cells) */
+  cells: {
+    changed: boolean;
+    allChanged: boolean;
+    segments: DiffSegment[];
+  }[];
+}
+
 export type ActiveViewTab =
   | 'bom'
   | 'beistell_aggregated'

@@ -15,6 +15,7 @@ import {
   Users,
   Tags,
   RefreshCw,
+  GitBranch,
 } from 'lucide-react';
 import { StagLogo3D } from './components/StagLogo3D';
 import inventorLogoUrl from './assets/inventor_logo.png';
@@ -30,6 +31,10 @@ import type {
   FastenerConfig,
   ParsedBom,
   PdfExportOptions,
+  PersistedExportMeta,
+  RevisionEntry,
+  RevisionScheme,
+  RevisionState,
   SavedFilter,
   SortMode,
 } from './types/bom';
@@ -61,14 +66,25 @@ import {
   embedConfigIntoExcelBuffer,
   generateContainerId,
   getSuggestedConfigFileName,
+  loadGlobalExportMeta,
   loadGlobalProjectState,
   loadPreferredScope,
   loadProjectState,
+  saveGlobalExportMeta,
   saveGlobalProjectState,
   savePreferredScope,
   saveProjectState,
   type PersistedProjectState,
 } from './utils/storage';
+import {
+  computeLiveRevisionSummary,
+  createInitialRevisionState,
+  createRevisionSnapshot,
+  formatRevisionDisplay,
+  getActiveBaselineEntry,
+  getNextRevisionCode,
+  normalizeRevisionState,
+} from './utils/revisionDiff';
 import {
   ensureReadPermission,
   ensureWritePermission,
@@ -97,6 +113,7 @@ import { BuyerManagerModal } from './components/BuyerManagerModal';
 import { CategoryManagerModal } from './components/CategoryManagerModal';
 import { FastenerFilterModal } from './components/FastenerFilterModal';
 import { PdfExportModal, type PdfModalPreset } from './components/PdfExportModal';
+import { RevisionModal } from './components/RevisionModal';
 import {
   ConfigManagerModal,
   type LinkedTargetInfo,
@@ -126,6 +143,18 @@ export function App() {
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<string | null>(null);
   const [byAssemblySummaryLevel, setByAssemblySummaryLevel] = useState<number>(1);
 
+  // Revisionssystem & Export-Metadaten (Auftragsnummer, Ersteller etc.)
+  const [revisionState, setRevisionState] = useState<RevisionState>(createInitialRevisionState);
+  const [exportMeta, setExportMeta] = useState<PersistedExportMeta>(() => {
+    const g = loadGlobalExportMeta();
+    return {
+      orderNumber: g.orderNumber,
+      authorName: g.authorName,
+      supplierName: '',
+      projectTitle: '',
+    };
+  });
+
   // Modals
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [showBeistellModal, setShowBeistellModal] = useState(false);
@@ -133,6 +162,7 @@ export function App() {
   const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [showFastenerModal, setShowFastenerModal] = useState(false);
   const [showConfigModal, setShowConfigModal] = useState(false);
+  const [showRevisionModal, setShowRevisionModal] = useState(false);
   const [pdfModalPreset, setPdfModalPreset] = useState<PdfModalPreset | null>(null);
 
   // Configuration scope, embedded source buffer & Auto-Sync state
@@ -176,10 +206,21 @@ export function App() {
         savedFilters,
         beistellConfig,
         fastenerConfig,
+        revisionState,
+        exportMeta,
         updatedAt: Date.now(),
       };
     },
-    [bom, configScope, includeDoc, savedFilters, beistellConfig, fastenerConfig]
+    [
+      bom,
+      configScope,
+      includeDoc,
+      savedFilters,
+      beistellConfig,
+      fastenerConfig,
+      revisionState,
+      exportMeta,
+    ]
   );
 
   // Initialize state when loading a BOM (embedded Excel config > file-specific/global localStorage)
@@ -245,6 +286,13 @@ export function App() {
 
       const fileRestored = loadProjectState(parsed.fileName);
       const globalRestored = loadGlobalProjectState();
+      const globalMeta = loadGlobalExportMeta();
+      const mergeExportMeta = (proj?: Partial<PersistedExportMeta> | null): PersistedExportMeta => ({
+        orderNumber: proj?.orderNumber || globalMeta.orderNumber || '',
+        authorName: proj?.authorName || globalMeta.authorName || '',
+        supplierName: proj?.supplierName || '',
+        projectTitle: proj?.projectTitle || '',
+      });
 
       if (embeddedConfig) {
         setIncludeDoc(Boolean(embeddedConfig.includeDoc));
@@ -252,30 +300,42 @@ export function App() {
         setBeistellConfig(normalizeBeistellConfig(embeddedConfig.beistellConfig));
         setFastenerConfig(embeddedConfig.fastenerConfig || DEFAULT_FASTENER_CONFIG);
         setConfigScope(embeddedConfig.scope ?? 'current_file');
+        setRevisionState(
+          normalizeRevisionState(embeddedConfig.revisionState ?? fileRestored?.revisionState)
+        );
+        setExportMeta(mergeExportMeta(embeddedConfig.exportMeta ?? fileRestored?.exportMeta));
         setConfigSourceNotice('Eingebettete Konfiguration aus Excel geladen');
       } else if (configScope === 'global' && globalRestored) {
         setIncludeDoc(Boolean(globalRestored.includeDoc));
         setSavedFilters(Array.isArray(globalRestored.savedFilters) ? globalRestored.savedFilters : []);
         setBeistellConfig(normalizeBeistellConfig(globalRestored.beistellConfig));
         setFastenerConfig(globalRestored.fastenerConfig || DEFAULT_FASTENER_CONFIG);
+        setRevisionState(normalizeRevisionState(fileRestored?.revisionState));
+        setExportMeta(mergeExportMeta(fileRestored?.exportMeta ?? globalRestored.exportMeta));
         setConfigSourceNotice('Globale Konfiguration automatisch angewendet');
       } else if (fileRestored) {
         setIncludeDoc(Boolean(fileRestored.includeDoc));
         setSavedFilters(Array.isArray(fileRestored.savedFilters) ? fileRestored.savedFilters : []);
         setBeistellConfig(normalizeBeistellConfig(fileRestored.beistellConfig));
         setFastenerConfig(fileRestored.fastenerConfig || DEFAULT_FASTENER_CONFIG);
+        setRevisionState(normalizeRevisionState(fileRestored.revisionState));
+        setExportMeta(mergeExportMeta(fileRestored.exportMeta));
         setConfigSourceNotice(null);
       } else if (globalRestored && !prefillDemoBeistell) {
         setIncludeDoc(Boolean(globalRestored.includeDoc));
         setSavedFilters(Array.isArray(globalRestored.savedFilters) ? globalRestored.savedFilters : []);
         setBeistellConfig(normalizeBeistellConfig(globalRestored.beistellConfig));
         setFastenerConfig(globalRestored.fastenerConfig || DEFAULT_FASTENER_CONFIG);
+        setRevisionState(createInitialRevisionState());
+        setExportMeta(mergeExportMeta(globalRestored.exportMeta));
         setConfigScope('global');
         setConfigSourceNotice('Globale Konfiguration automatisch angewendet');
       } else {
         setIncludeDoc(false);
         setSavedFilters([]);
         setFastenerConfig(DEFAULT_FASTENER_CONFIG);
+        setRevisionState(createInitialRevisionState());
+        setExportMeta(mergeExportMeta(null));
         setConfigSourceNotice(null);
         if (prefillDemoBeistell) {
           setBeistellConfig({
@@ -409,6 +469,8 @@ export function App() {
     savedFilters,
     beistellConfig,
     fastenerConfig,
+    revisionState,
+    exportMeta,
     syncToLinkedHandles,
   ]);
 
@@ -577,6 +639,18 @@ export function App() {
     setSavedFilters(Array.isArray(parsed.savedFilters) ? parsed.savedFilters : []);
     setBeistellConfig(normalizeBeistellConfig(parsed.beistellConfig));
     if (parsed.fastenerConfig) setFastenerConfig(parsed.fastenerConfig);
+    if (parsed.revisionState) {
+      setRevisionState(normalizeRevisionState(parsed.revisionState));
+    }
+    if (parsed.exportMeta) {
+      const globalMeta = loadGlobalExportMeta();
+      setExportMeta({
+        orderNumber: parsed.exportMeta.orderNumber || globalMeta.orderNumber || '',
+        authorName: parsed.exportMeta.authorName || globalMeta.authorName || '',
+        supplierName: parsed.exportMeta.supplierName || '',
+        projectTitle: parsed.exportMeta.projectTitle || '',
+      });
+    }
     if (parsed.scope === 'global' || parsed.scope === 'current_file') {
       setConfigScope(parsed.scope);
     }
@@ -1323,6 +1397,180 @@ export function App() {
     setSavedFilters((prev) => prev.map((f) => ({ ...f, enabled })));
   }, []);
 
+  // --- Revisionssystem & Export-Metadaten ---
+  const handleUpdateExportMeta = useCallback((patch: Partial<PersistedExportMeta>) => {
+    setExportMeta((prev) => {
+      const next = { ...prev, ...patch };
+      if (patch.authorName !== undefined || patch.orderNumber !== undefined) {
+        saveGlobalExportMeta({
+          authorName: next.authorName,
+          orderNumber: next.orderNumber,
+        });
+      }
+      return next;
+    });
+  }, []);
+
+  const activeRevisionBaseline = useMemo(
+    () => getActiveBaselineEntry(revisionState),
+    [revisionState]
+  );
+
+  const liveRevisionSummary = useMemo(() => {
+    if (!bom || !activeRevisionBaseline) {
+      return { totalChanged: 0, addedCount: 0, modifiedCount: 0, removedCount: 0, items: [] };
+    }
+    return computeLiveRevisionSummary(
+      bom,
+      includeDoc,
+      beistellConfig,
+      activeRevisionBaseline.snapshot
+    );
+  }, [bom, includeDoc, beistellConfig, activeRevisionBaseline]);
+
+  const handleChangeRevisionScheme = useCallback((scheme: RevisionScheme) => {
+    setRevisionState((prev) => ({ ...prev, scheme }));
+  }, []);
+
+  const handleReleaseInitialRevision = useCallback(
+    (initialRev: string, note: string) => {
+      if (!bom) return;
+      const revCode = initialRev.trim() || (revisionState.scheme === 'alphabetic' ? 'A' : '00');
+      const snapshot = createRevisionSnapshot(bom, includeDoc, beistellConfig, fastenerConfig);
+      const entry: RevisionEntry = {
+        id: `rev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        revision: revCode,
+        createdAt: Date.now(),
+        note: note.trim() || 'Erstausgabe',
+        snapshot,
+      };
+      setRevisionState((prev) => ({
+        ...prev,
+        released: true,
+        currentRevision: revCode,
+        compareBaselineId: entry.id,
+        history: [entry],
+      }));
+    },
+    [bom, includeDoc, beistellConfig, fastenerConfig, revisionState.scheme]
+  );
+
+  const handleBumpRevision = useCallback(
+    (note: string) => {
+      if (!bom) return;
+      const currentSnapshot = createRevisionSnapshot(
+        bom,
+        includeDoc,
+        beistellConfig,
+        fastenerConfig
+      );
+      setRevisionState((prev) => {
+        if (!prev.released) return prev;
+        const nextRev = getNextRevisionCode(prev.currentRevision, prev.scheme);
+        const latestEntry = prev.history[prev.history.length - 1] ?? null;
+        const currentRevAlreadyInHistory =
+          latestEntry !== null && latestEntry.revision === prev.currentRevision;
+
+        const hasChangesSinceLatest = latestEntry
+          ? computeLiveRevisionSummary(bom, includeDoc, beistellConfig, latestEntry.snapshot)
+              .totalChanged > 0
+          : true;
+
+        if (!currentRevAlreadyInHistory && prev.currentRevision.trim()) {
+          // Workflow B: user previously bumped e.g. 00 -> 01, then edited, now bumps 01 -> 02.
+          // Freeze current edited state as the completed revision (01) and compare future 02 edits against it.
+          const frozenCurrent: RevisionEntry = {
+            id: `rev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            revision: prev.currentRevision.trim(),
+            createdAt: Date.now(),
+            note: note.trim(),
+            snapshot: currentSnapshot,
+          };
+          return {
+            ...prev,
+            currentRevision: nextRev,
+            compareBaselineId: frozenCurrent.id,
+            history: [...prev.history, frozenCurrent],
+          };
+        }
+
+        if (hasChangesSinceLatest) {
+          // Workflow A: user edited first while on Rev00, then clicks bump -> Rev01.
+          // Record Rev01 snapshot in history, but keep compareBaselineId on Rev00 so exporting Rev01 highlights these changes!
+          const newEntry: RevisionEntry = {
+            id: `rev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            revision: nextRev,
+            createdAt: Date.now(),
+            note: note.trim(),
+            snapshot: currentSnapshot,
+          };
+          return {
+            ...prev,
+            currentRevision: nextRev,
+            compareBaselineId: latestEntry ? latestEntry.id : newEntry.id,
+            history: [...prev.history, newEntry],
+          };
+        }
+
+        // No changes yet since latest entry: advance label to nextRev and compare upcoming edits against latestEntry.
+        return {
+          ...prev,
+          currentRevision: nextRev,
+          compareBaselineId: latestEntry ? latestEntry.id : prev.compareBaselineId,
+        };
+      });
+    },
+    [bom, includeDoc, beistellConfig, fastenerConfig]
+  );
+
+  const handleManualOverrideRevision = useCallback((manualRev: string) => {
+    const clean = manualRev.trim();
+    if (!clean) return;
+    setRevisionState((prev) => ({
+      ...prev,
+      currentRevision: clean,
+    }));
+  }, []);
+
+  const handleSelectCompareBaseline = useCallback((entryId: string) => {
+    setRevisionState((prev) => ({
+      ...prev,
+      compareBaselineId: entryId,
+    }));
+  }, []);
+
+  const handleFreezeCurrentAsBaseline = useCallback(() => {
+    if (!bom) return;
+    const currentSnapshot = createRevisionSnapshot(
+      bom,
+      includeDoc,
+      beistellConfig,
+      fastenerConfig
+    );
+    setRevisionState((prev) => {
+      const revLabel =
+        prev.currentRevision.trim() || (prev.scheme === 'alphabetic' ? 'A' : '00');
+      const entry: RevisionEntry = {
+        id: `rev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        revision: revLabel,
+        createdAt: Date.now(),
+        note: 'Stand als neue Vergleichsbasis übernommen',
+        snapshot: currentSnapshot,
+      };
+      return {
+        ...prev,
+        released: true,
+        currentRevision: revLabel,
+        compareBaselineId: entry.id,
+        history: [...prev.history, entry],
+      };
+    });
+  }, [bom, includeDoc, beistellConfig, fastenerConfig]);
+
+  const handleResetRevisionSystem = useCallback(() => {
+    setRevisionState(createInitialRevisionState());
+  }, []);
+
   // --- PDF & Excel export ---
   const buildExportContext = useCallback(() => {
     if (!bom) return null;
@@ -1338,6 +1586,7 @@ export function App() {
       sortMode,
       currentDepthSlider: clampedDepthSlider,
       expandedIds,
+      revisionState,
     };
   }, [
     bom,
@@ -1351,6 +1600,7 @@ export function App() {
     sortMode,
     clampedDepthSlider,
     expandedIds,
+    revisionState,
   ]);
 
   const handleExportPdf = useCallback(
@@ -1394,6 +1644,35 @@ export function App() {
             </p>
           </div>
         </div>
+
+        {bom && (
+          <div className="header-center-zone">
+            <button
+              type="button"
+              className={`revision-header-btn ${
+                !revisionState.released
+                  ? 'draft'
+                  : liveRevisionSummary.totalChanged > 0
+                    ? 'has-changes'
+                    : 'released'
+              }`}
+              onClick={() => setShowRevisionModal(true)}
+              title="Revisionsmenü öffnen (Erstausgabe freigeben, Revision erhöhen, Änderungen verfolgen)"
+            >
+              <GitBranch size={15} />
+              <span>
+                {revisionState.released
+                  ? `Revision: ${formatRevisionDisplay(revisionState.currentRevision)}`
+                  : 'Revision: Entwurf'}
+              </span>
+              {revisionState.released && liveRevisionSummary.totalChanged > 0 && (
+                <span className="revision-diff-pill">
+                  {liveRevisionSummary.totalChanged} Änd.
+                </span>
+              )}
+            </button>
+          </div>
+        )}
 
         {bom && (
           <div className="header-actions">
@@ -2044,6 +2323,21 @@ export function App() {
         />
       )}
 
+      {bom && showRevisionModal && (
+        <RevisionModal
+          revisionState={revisionState}
+          changeSummary={liveRevisionSummary}
+          onChangeScheme={handleChangeRevisionScheme}
+          onReleaseInitial={handleReleaseInitialRevision}
+          onBumpRevision={handleBumpRevision}
+          onManualOverrideRevision={handleManualOverrideRevision}
+          onSelectCompareBaseline={handleSelectCompareBaseline}
+          onFreezeCurrentAsBaseline={handleFreezeCurrentAsBaseline}
+          onResetRevisionSystem={handleResetRevisionSystem}
+          onClose={() => setShowRevisionModal(false)}
+        />
+      )}
+
       {bom && pdfModalPreset && (
         <PdfExportModal
           defaultProjectTitle={bom.fileName}
@@ -2062,6 +2356,9 @@ export function App() {
           currentDepthSlider={clampedDepthSlider}
           activeFiltersCount={activeFilters.length}
           includeDoc={includeDoc}
+          revisionState={revisionState}
+          savedExportMeta={exportMeta}
+          onUpdateExportMeta={handleUpdateExportMeta}
           onExportPdf={handleExportPdf}
           onExportExcel={handleExportExcel}
           onClose={() => setPdfModalPreset(null)}
