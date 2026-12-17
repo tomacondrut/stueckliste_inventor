@@ -189,7 +189,7 @@ export const RevisionModal: React.FC<RevisionModalProps> = ({
                 </span>
                 <button
                   type="button"
-                  className="btn btn-amber"
+                  className="btn btn-rev-amber"
                   disabled={!initialRevInput.trim()}
                   onClick={() => {
                     const clean = initialRevInput.trim();
@@ -208,7 +208,7 @@ export const RevisionModal: React.FC<RevisionModalProps> = ({
             /* RELEASED STATE CONTROLS */
             <>
               <div className="summary-kpi-grid">
-                <div className="kpi-card amber">
+                <div className="kpi-card rev-amber">
                   <div className="kpi-value">
                     {formatRevisionDisplay(revisionState.currentRevision)}
                   </div>

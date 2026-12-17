@@ -53,13 +53,13 @@ const COLOR = {
   border: 'FFD6DCDC',
   borderDark: 'FF99B8B7',
   zebraLight: 'FFF8FAFA',
-  zebraAmber: 'FFFFFDF4',
+  zebraBeistell: 'FFF4FDF7',
   level1Bg: 'FFF1F5F5',
-  amberFill: 'FFFEF3C7',
-  amberSoft: 'FFFFFBEB',
-  amberText: 'FF92400E',
-  amberDark: 'FF78350F',
-  amberTab: 'FFD97706',
+  beistellFill: 'FFDCFCE7',
+  beistellSoft: 'FFF0FDF4',
+  beistellText: 'FF15803D',
+  beistellDark: 'FF14532D',
+  beistellTab: 'FF16A34A',
   phantomText: 'FF6B7280',
   phantomBg: 'FFF3F4F6',
   sumBg: 'FFE6F5F4',
@@ -455,23 +455,23 @@ export async function buildSupplierExcelWorkbook(
     options.selectedBuyerIds === null
       ? 'Alle Einkäufer'
       : options.selectedBuyerIds
-          .map((id) =>
-            id === UNASSIGNED_BUYER_ID
-              ? 'Nicht zugewiesen'
-              : getBuyerById(ctx.beistellConfig, id)?.name ?? id
-          )
-          .join(', ') || 'Keine';
+        .map((id) =>
+          id === UNASSIGNED_BUYER_ID
+            ? 'Nicht zugewiesen'
+            : getBuyerById(ctx.beistellConfig, id)?.name ?? id
+        )
+        .join(', ') || 'Keine';
 
   const categoryFilterLabel =
     options.selectedCategoryIds === null
       ? 'Alle Kategorien'
       : options.selectedCategoryIds
-          .map((id) =>
-            id === UNASSIGNED_CATEGORY_ID
-              ? 'Ohne Kategorie'
-              : getCategoryById(ctx.beistellConfig, id)?.name ?? id
-          )
-          .join(', ') || 'Keine';
+        .map((id) =>
+          id === UNASSIGNED_CATEGORY_ID
+            ? 'Ohne Kategorie'
+            : getCategoryById(ctx.beistellConfig, id)?.name ?? id
+        )
+        .join(', ') || 'Keine';
 
   const fastenerScopeLabel =
     ctx.fastenerConfig.scopeMode === 'all'
@@ -539,14 +539,14 @@ export async function buildSupplierExcelWorkbook(
     const baseLieferGroupsForExcel =
       baselineBom && baselineBeistell
         ? buildLieferabstimmungGroups(
-            baselineBom,
-            baselineBeistell,
-            baselineIncludeDoc,
-            effectiveListSort,
-            options.lieferabstimmungExplodeAssemblies,
-            options.selectedBuyerIds,
-            options.selectedCategoryIds
-          )
+          baselineBom,
+          baselineBeistell,
+          baselineIncludeDoc,
+          effectiveListSort,
+          options.lieferabstimmungExplodeAssemblies,
+          options.selectedBuyerIds,
+          options.selectedCategoryIds
+        )
         : null;
     const revLieferGroups = buildRevisionAwareLieferabstimmung(
       lieferabstimmungGroups,
@@ -567,8 +567,8 @@ export async function buildSupplierExcelWorkbook(
             : it.bezeichnung1 || '-';
           const locStr = showLoc
             ? it.usages
-                .map((u) => `Pos ${u.item.objekt} (${u.totalAnzahl} Stk): ${u.parentLabel}`)
-                .join('\n')
+              .map((u) => `Pos ${u.item.objekt} (${u.totalAnzahl} Stk): ${u.parentLabel}`)
+              .join('\n')
             : null;
           const combCells = [
             bg.buyerName,
@@ -885,7 +885,7 @@ export async function buildSupplierExcelWorkbook(
     const { ws: wsAgg, headerRowNumber: hdrAgg } = initStyledDataSheet(
       wb,
       sheetNameAgg,
-      COLOR.amberTab,
+      COLOR.beistellTab,
       'BEISTELLTEILE – GESAMTÜBERSICHT (SUMMIERT ÜBER ALLE BAUGRUPPEN)',
       `Projekt: ${projectLabel} | Stand: ${options.dateStr} | Kategorien: ${categoryFilterLabel}${showBuyer ? ` | Einkäufer: ${buyerFilterLabel}` : ''} | Ohne Doppelzählung`,
       cols,
@@ -978,9 +978,9 @@ export async function buildSupplierExcelWorkbook(
       const rowBg = agg.isPhantom
         ? COLOR.phantomBg
         : agg.isAssembly
-          ? COLOR.amberSoft
+          ? COLOR.beistellSoft
           : rIdx % 2 === 1
-            ? COLOR.zebraAmber
+            ? COLOR.zebraBeistell
             : COLOR.white;
       const rDiff = aggRowDiffs[idx];
 
@@ -1010,7 +1010,7 @@ export async function buildSupplierExcelWorkbook(
                 : cIdx === catColIdx
                   ? catArgb
                   : cIdx === qtyColIdx
-                    ? COLOR.amberDark
+                    ? COLOR.beistellDark
                     : COLOR.anthrazit,
           },
         };
@@ -1063,7 +1063,7 @@ export async function buildSupplierExcelWorkbook(
     const { ws: wsAsm, headerRowNumber: hdrAsm } = initStyledDataSheet(
       wb,
       sheetNameAsm,
-      COLOR.amberTab,
+      COLOR.beistellTab,
       `BEISTELLTEILE – NACH BAUGRUPPEN (${summaryLevelLabel.toUpperCase()})`,
       `Projekt: ${projectLabel} | Stand: ${options.dateStr} | ${byAssembly.length} Baugruppen | Filtern Sie nach „BG Objekt“ oder „BG Bezeichnung“`,
       cols,
@@ -1206,7 +1206,7 @@ export async function buildSupplierExcelWorkbook(
                   : cIdx === catColIdx
                     ? catArgb
                     : cIdx === qtyTotalColIdx
-                      ? COLOR.amberDark
+                      ? COLOR.beistellDark
                       : COLOR.anthrazit,
           },
         };
@@ -1410,7 +1410,7 @@ export async function buildSupplierExcelWorkbook(
       sheetNameBom,
       COLOR.slate,
       'GESAMTSTÜCKLISTE (BEISTELLTEILE FARBLICH MARKIERT)',
-      `Projekt: ${projectLabel} | ${flatRows.length} Positionen | Gelb/Amber = Beistellteil · Excel-Gliederung links zum Auf-/Zuklappen der Ebenen`,
+      `Projekt: ${projectLabel} | ${flatRows.length} Positionen | Grün = Beistellteil · Gelb/Rot = Revisionsänderung · Excel-Gliederung links zum Auf-/Zuklappen der Ebenen`,
       cols,
       options.orientation,
       COLOR.anthrazit
@@ -1450,8 +1450,8 @@ export async function buildSupplierExcelWorkbook(
       const baseNote = getBeistellteilNote(r.item, srcCfg);
       const phantomNote = isPhantomRow
         ? formatPhantomContainedPartsText(
-            getPhantomContainedParts([r.item], srcBom, srcCfg, srcIncDoc)
-          )
+          getPhantomContainedParts([r.item], srcBom, srcCfg, srcIncDoc)
+        )
         : '';
       const indent = r.item.depth > 1 ? '  '.repeat(r.item.depth - 1) : '';
       const values: (string | number)[] = [
@@ -1546,9 +1546,9 @@ export async function buildSupplierExcelWorkbook(
       const rowBg = isPhantomRow
         ? COLOR.phantomBg
         : isB
-          ? COLOR.amberFill
+          ? COLOR.beistellFill
           : isCovered
-            ? COLOR.amberSoft
+            ? COLOR.beistellSoft
             : r.item.depth === 1
               ? COLOR.level1Bg
               : COLOR.white;
@@ -1585,13 +1585,13 @@ export async function buildSupplierExcelWorkbook(
                   ? buyerArgb
                   : cIdx === catColIdx
                     ? catArgb
-                    : COLOR.amberDark
+                    : COLOR.beistellDark
                 : isCovered
                   ? cIdx === 8
-                    ? COLOR.amberText
+                    ? COLOR.beistellText
                     : COLOR.muted
                   : cIdx === 8 && r.hasBeistellteilDescendant
-                    ? COLOR.amberTab
+                    ? COLOR.beistellTab
                     : COLOR.anthrazit,
           },
         };
@@ -1906,9 +1906,9 @@ export async function buildSupplierExcelWorkbook(
     rawBuffer instanceof ArrayBuffer
       ? rawBuffer
       : (rawBuffer as Uint8Array).buffer.slice(
-          (rawBuffer as Uint8Array).byteOffset,
-          (rawBuffer as Uint8Array).byteOffset + (rawBuffer as Uint8Array).byteLength
-        );
+        (rawBuffer as Uint8Array).byteOffset,
+        (rawBuffer as Uint8Array).byteOffset + (rawBuffer as Uint8Array).byteLength
+      );
 
   return {
     fileName,

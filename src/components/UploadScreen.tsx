@@ -232,7 +232,7 @@ export const UploadScreen: React.FC<UploadScreenProps> = ({
           </div>
           <div className="feature-box">
             <h4>
-              <PackageCheck size={15} color="#d97706" />
+              <PackageCheck size={15} color="#16a34a" />
               Beistellteile & Einkäufer
             </h4>
             <p>

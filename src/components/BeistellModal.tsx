@@ -244,7 +244,7 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
         <div className="modal-header">
           <div>
             <h3>
-              <PackageCheck size={18} color="#d97706" />
+              <PackageCheck size={18} color="#16a34a" />
               Beistellteile definieren
             </h3>
             <p>
@@ -643,7 +643,7 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
 
         <div className="modal-footer">
           <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-            Aktuell markiert: <strong style={{ color: 'var(--amber-dark)' }}>{totalSelectedPositions} Positionen</strong> als Beistellteil
+            Aktuell markiert: <strong style={{ color: 'var(--beistell-dark)' }}>{totalSelectedPositions} Positionen</strong> als Beistellteil
           </span>
           <button type="button" className="btn btn-amber" onClick={onClose}>
             Fertig

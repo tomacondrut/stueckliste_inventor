@@ -89,12 +89,12 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     dateStr: todayStr,
     generalNote:
       p === 'bandhersteller'
-        ? 'Alle aufgelisteten sowie in der Gesamtstückliste farblich (gelb/amber) markierten Positionen werden als Beistellteile beigestellt.'
+        ? 'Alle aufgelisteten sowie in der Gesamtstückliste farblich (grün) markierten Positionen werden als Beistellteile beigestellt.'
         : p === 'lieferabstimmung'
           ? 'Lieferabstimmung: Aufsummierte Einzelteile getrennt nach Lieferanten/Einkäufern (ohne Baugruppenstruktur).'
           : p === 'fasteners'
             ? `Gesamtübersicht Befestigungsmaterial (${scopeText}).`
-            : 'Alle farblich (gelb/amber) markierten Positionen sind Beistellteile mit zugeordneter Beschaffungszuständigkeit.',
+            : 'Alle farblich (grün) markierten Positionen sind Beistellteile mit zugeordneter Beschaffungszuständigkeit.',
     includeSummaryHeader: true,
     includeAggregatedBeistell: p === 'bandhersteller' || p === 'supplier',
     includeByAssemblyBeistell: p === 'bandhersteller' || p === 'supplier',

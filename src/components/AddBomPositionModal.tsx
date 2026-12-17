@@ -345,7 +345,7 @@ export const AddBomPositionModal: React.FC<AddBomPositionModalProps> = ({
                   type="checkbox"
                   checked={markAsBeistellteil}
                   onChange={(e) => setMarkAsBeistellteil(e.target.checked)}
-                  style={{ width: 15, height: 15, accentColor: '#d97706' }}
+                  style={{ width: 15, height: 15, accentColor: '#16a34a' }}
                 />
                 <span>Neue Position direkt als Beistellteil markieren</span>
               </label>

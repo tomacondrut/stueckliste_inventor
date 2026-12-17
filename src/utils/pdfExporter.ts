@@ -356,9 +356,11 @@ export function generateSupplierPdf(
   const stagPetrol: [number, number, number] = [0, 145, 142]; // #00918E STAG Petrol
   const stagPetrolDark: [number, number, number] = [0, 110, 108]; // #006E6C
   const stagPetrolSoft: [number, number, number] = [230, 245, 244]; // #E6F5F4
-  const amberBg: [number, number, number] = [254, 243, 199];
-  const amberText: [number, number, number] = [146, 64, 14];
-  const amberBorder: [number, number, number] = [217, 119, 6];
+  const beistellBg: [number, number, number] = [220, 252, 231]; // #DCFCE7 klar abgegrenztes Grün für Beistellteile
+  const beistellSoft: [number, number, number] = [240, 253, 244]; // #F0FDF4 sanftes Grün
+  const beistellText: [number, number, number] = [21, 128, 61]; // #15803D
+  const beistellDark: [number, number, number] = [20, 83, 45]; // #14532D
+  const beistellBorder: [number, number, number] = [22, 163, 74]; // #16A34A
   const phantomText: [number, number, number] = [107, 114, 128]; // #6B7280 Neutral Gray
   const phantomBg: [number, number, number] = [243, 244, 246]; // #F3F4F6 Subtle Gray Fill
   const slateMuted: [number, number, number] = [102, 107, 107];
@@ -523,22 +525,22 @@ export function generateSupplierPdf(
       ? stagPetrolSoft
       : isFastenerOnlyReport
         ? stagPetrolSoft
-        : amberBg;
+        : beistellBg;
     const kpiStroke: [number, number, number] = isLieferabstimmungOnlyReport
       ? stagPetrol
       : isFastenerOnlyReport
         ? stagPetrol
-        : amberBorder;
+        : beistellBorder;
     const kpiValColor: [number, number, number] = isLieferabstimmungOnlyReport
       ? stagPetrolDark
       : isFastenerOnlyReport
         ? stagPetrolDark
-        : amberText;
+        : beistellText;
     const kpiLblColor: [number, number, number] = isLieferabstimmungOnlyReport
       ? primaryDark
       : isFastenerOnlyReport
         ? primaryDark
-        : [120, 53, 15];
+        : beistellDark;
 
     kpis.forEach((kpi, idx) => {
       const x = marginX + idx * (cardW + cardGap);
@@ -1144,7 +1146,7 @@ export function generateSupplierPdf(
         0: { cellWidth: 13, halign: 'center', cellPadding: { top: 2, bottom: 2, left: 1.2, right: 1.2 } },
         1: { cellWidth: bnColWidth, fontStyle: 'bold' },
         [catColIdx]: { cellWidth: catColWidth, fontStyle: 'bold' },
-        [qtyColIdx]: { cellWidth: qtyColWidth, halign: 'right', fontStyle: 'bold', textColor: amberText },
+        [qtyColIdx]: { cellWidth: qtyColWidth, halign: 'right', fontStyle: 'bold', textColor: beistellText },
       };
       if (buyerColIdx >= 0) {
         const buyerColWidth = computeFitColumnWidth(
@@ -1261,7 +1263,7 @@ export function generateSupplierPdf(
           fontSize: 7.8,
         },
         alternateRowStyles: {
-          fillColor: [255, 251, 235],
+          fillColor: beistellSoft,
         },
         columnStyles,
         ...aggDiffHooks,
@@ -1362,7 +1364,7 @@ export function generateSupplierPdf(
 
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(7.9);
-        doc.setTextColor(...amberText);
+        doc.setTextColor(...beistellText);
         doc.text(
           sanitizePdfText(
             `BG-Menge: ${formatQty(group.assemblyItem.totalAnzahl)}x | ${group.entries.length} ${isRolledUp ? 'Artikel' : 'Pos.'} | ${formatQty(group.totalPieces)} Stk Beistellung`
@@ -1475,7 +1477,7 @@ export function generateSupplierPdf(
           1: { cellWidth: bnColWidth, fontStyle: 'bold' },
           [catColIdx]: { cellWidth: catColWidth, fontStyle: 'bold' },
           [qtyBgIdx]: { cellWidth: qtyBgWidth, halign: 'right' },
-          [qtyTotalIdx]: { cellWidth: qtyTotalWidth, halign: 'right', fontStyle: 'bold', textColor: amberText },
+          [qtyTotalIdx]: { cellWidth: qtyTotalWidth, halign: 'right', fontStyle: 'bold', textColor: beistellText },
         };
         if (buyerColIdx >= 0) {
           const buyerColWidth = computeFitColumnWidth(
@@ -1742,8 +1744,8 @@ export function generateSupplierPdf(
     drawSectionHeading(
       'Gesamtstückliste (Beistellteile farblich markiert)',
       options.includeBuyerColumn
-        ? `Darstellung: ${flatRows.length} Positionen | Farblich markierte Zeilen (gelb/amber) sind Beistellteile inkl. Beschaffungszuordnung.${options.fullBomHideChildrenOfBeistellBg ? ' Unterteile kompletter Beistell-BG ausgeblendet.' : ''}`
-        : `Darstellung: ${flatRows.length} Positionen | Farblich markierte Zeilen (gelb/amber) werden als Beistellteile beigestellt.${options.fullBomHideChildrenOfBeistellBg ? ' Unterteile kompletter Beistell-BG ausgeblendet.' : ''}`
+        ? `Darstellung: ${flatRows.length} Positionen | Farblich markierte Zeilen (grün) sind Beistellteile inkl. Beschaffungszuordnung.${options.fullBomHideChildrenOfBeistellBg ? ' Unterteile kompletter Beistell-BG ausgeblendet.' : ''}`
+        : `Darstellung: ${flatRows.length} Positionen | Farblich markierte Zeilen (grün) werden als Beistellteile beigestellt.${options.fullBomHideChildrenOfBeistellBg ? ' Unterteile kompletter Beistell-BG ausgeblendet.' : ''}`
     );
 
     const beistellRowIndices = new Set<number>();
@@ -1903,20 +1905,20 @@ export function generateSupplierPdf(
           data.cell.styles.textColor = phantomText;
           data.cell.styles.fontStyle = 'italic';
         } else if (beistellRowIndices.has(data.row.index)) {
-          data.cell.styles.fillColor = amberBg;
-          data.cell.styles.textColor = [120, 53, 15];
+          data.cell.styles.fillColor = beistellBg;
+          data.cell.styles.textColor = beistellDark;
           if (data.column.index === 0 || data.column.index === 1 || data.column.index === 7) {
             data.cell.styles.fontStyle = 'bold';
           }
         } else if (coveredByBgRowIndices.has(data.row.index)) {
-          data.cell.styles.fillColor = [255, 251, 235];
-          data.cell.styles.textColor = [120, 113, 108];
+          data.cell.styles.fillColor = beistellSoft;
+          data.cell.styles.textColor = [100, 116, 139];
           if (data.column.index === 7) {
             data.cell.styles.fontStyle = 'italic';
-            data.cell.styles.textColor = amberText;
+            data.cell.styles.textColor = beistellText;
           }
         } else if (hasChildBeistellIndices.has(data.row.index) && data.column.index === 7) {
-          data.cell.styles.textColor = amberBorder;
+          data.cell.styles.textColor = beistellBorder;
           data.cell.styles.fontStyle = 'italic';
         }
       }

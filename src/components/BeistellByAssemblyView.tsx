@@ -92,7 +92,7 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
     return (
       <div className="table-card">
         <div className="empty-state">
-          <PackageCheck size={40} color="#d97706" />
+          <PackageCheck size={40} color="#16a34a" />
           <h3>Noch keine Beistellteile nach Baugruppen vorhanden</h3>
           <p>
             Sobald Sie Beistellteile definieren, werden diese hier sauber nach Baugruppen getrennt
@@ -114,7 +114,7 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
         <div className="toolbar-row" style={{ justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <div className="control-group">
-              <Layers size={14} color="#d97706" />
+              <Layers size={14} color="#16a34a" />
               <label htmlFor="asm-summary-level">Aufsummieren bis Ebene:</label>
               <select
                 id="asm-summary-level"
@@ -265,7 +265,7 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
           <div key={group.assemblyItem.id} className="assembly-group-card">
             <div className="assembly-group-header">
               <div className="assembly-group-title">
-                <Layers size={16} color="#d97706" />
+                <Layers size={16} color="#16a34a" />
                 <span className="mono" style={{ color: 'var(--primary)' }}>
                   Pos {group.assemblyItem.objekt}
                 </span>
@@ -532,7 +532,7 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
                         <td className="qty-cell qty-sub">{formatQty(entry.anzahlPerAssembly)}</td>
                         <td
                           className="qty-cell"
-                          style={{ fontWeight: 700, color: 'var(--amber-dark)' }}
+                          style={{ fontWeight: 700, color: 'var(--beistell-dark)' }}
                         >
                           {formatQty(entry.totalAnzahl)}
                         </td>

@@ -127,7 +127,7 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
     return (
       <div className="table-card">
         <div className="empty-state">
-          <PackageCheck size={40} color="#d97706" />
+          <PackageCheck size={40} color="#16a34a" />
           <h3>Noch keine Beistellteile definiert</h3>
           <p>
             Markieren Sie Teile direkt in der Gesamtstückliste über den Button{' '}
@@ -528,8 +528,8 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                       style={{
                         fontWeight: 700,
                         fontSize: 14,
-                        color: 'var(--amber-dark)',
-                        background: 'var(--amber-soft)',
+                        color: 'var(--beistell-dark)',
+                        background: 'var(--beistell-soft)',
                       }}
                     >
                       {formatQty(agg.totalAnzahl)}
@@ -538,7 +538,7 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                       <div className="usage-list">
                         {agg.usages.map((u) => (
                           <div key={u.item.id} className="usage-pill">
-                            <MapPin size={11} color="#d97706" style={{ flexShrink: 0 }} />
+                            <MapPin size={11} color="#16a34a" style={{ flexShrink: 0 }} />
                             <span className="mono" style={{ fontWeight: 600 }}>
                               Pos {u.item.objekt}
                             </span>
