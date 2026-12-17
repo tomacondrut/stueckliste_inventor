@@ -98,10 +98,19 @@ import {
 } from './utils/revisionDiff';
 import {
   applyBomEdits,
+  collectAddedSubtreeIds,
+  compactAllUncommittedAddedItems,
+  compactUncommittedAddedSiblings,
   createEmptyBomEdits,
   getNextAppendObjekt,
   getRemovedItemsOverview,
+  moveAddedBomItem,
   normalizeBomEdits,
+  remapBeistellConfigIds,
+  remapExpandedIds,
+  remapSavedFilterIds,
+  reorderAddedBomItem,
+  updateAddedBomItem,
 } from './utils/bomEdits';
 import {
   ensureReadPermission,
@@ -132,7 +141,7 @@ import { CategoryManagerModal } from './components/CategoryManagerModal';
 import { FastenerFilterModal } from './components/FastenerFilterModal';
 import { PdfExportModal, type PdfModalPreset } from './components/PdfExportModal';
 import { RevisionModal } from './components/RevisionModal';
-import { AddBomPositionModal } from './components/AddBomPositionModal';
+import { AddBomPositionModal, type TargetParentOption } from './components/AddBomPositionModal';
 import {
   ConfigManagerModal,
   type LinkedTargetInfo,
@@ -145,8 +154,10 @@ export function App() {
   const [editMode, setEditMode] = useState<boolean>(false);
   const [addPositionDialog, setAddPositionDialog] = useState<{
     open: boolean;
+    mode: 'add' | 'edit';
     parentItem: BomItem | null;
-  }>({ open: false, parentItem: null });
+    editingItem: BomItem | null;
+  }>({ open: false, mode: 'add', parentItem: null, editingItem: null });
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // View & Navigation
@@ -247,6 +258,73 @@ export function App() {
     [rawBom, bomEdits, baselineActiveItemIds]
   );
 
+  // Set of all item IDs that were ever frozen in any released revision snapshot
+  const releasedItemIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const h of revisionState.history) {
+      const snapIds = getSnapshotActiveItemIds(h.snapshot);
+      if (snapIds) {
+        for (const id of snapIds) ids.add(id);
+      }
+    }
+    return ids;
+  }, [revisionState.history]);
+
+  // Newly created items within the current working revision (can be renamed, reordered, moved)
+  const { editableNewItemIds, canMoveUpIds, canMoveDownIds } = useMemo(() => {
+    const editable = new Set<string>();
+    const up = new Set<string>();
+    const down = new Set<string>();
+    const removedSet = new Set(bomEdits.removedItemIds);
+    const byParent = new Map<string, { id: string; segs: number[] }[]>();
+
+    for (const a of bomEdits.addedItems) {
+      if (releasedItemIds.has(a.id) || removedSet.has(a.id)) continue;
+      editable.add(a.id);
+      const pKey = a.parentId ?? '__ROOT__';
+      const arr = byParent.get(pKey) ?? [];
+      arr.push({
+        id: a.id,
+        segs: a.objekt
+          .split('.')
+          .map((s) => parseInt(s, 10) || 0),
+      });
+      byParent.set(pKey, arr);
+    }
+
+    for (const list of byParent.values()) {
+      if (list.length <= 1) continue;
+      list.sort((x, y) => {
+        const len = Math.max(x.segs.length, y.segs.length);
+        for (let i = 0; i < len; i++) {
+          const diff = (x.segs[i] ?? -1) - (y.segs[i] ?? -1);
+          if (diff !== 0) return diff;
+        }
+        return 0;
+      });
+      for (let i = 0; i < list.length; i++) {
+        if (i > 0) up.add(list[i].id);
+        if (i < list.length - 1) down.add(list[i].id);
+      }
+    }
+
+    return { editableNewItemIds: editable, canMoveUpIds: up, canMoveDownIds: down };
+  }, [bomEdits.addedItems, bomEdits.removedItemIds, releasedItemIds]);
+
+  // Detect if any uncommitted newly added item has an outdated/gap Objekt number (e.g. 135 instead of 33)
+  const hasCompactableNewItemNumbers = useMemo(() => {
+    if (!rawBom || editableNewItemIds.size === 0) return false;
+    const preview = compactAllUncommittedAddedItems(rawBom, bomEdits, releasedItemIds, includeDoc);
+    return Object.keys(preview.idMap).length > 0;
+  }, [rawBom, bomEdits, releasedItemIds, includeDoc, editableNewItemIds.size]);
+
+  const applyIdRemapToSecondaryState = useCallback((idMap: Record<string, string>) => {
+    if (Object.keys(idMap).length === 0) return;
+    setBeistellConfig((prev) => remapBeistellConfigIds(prev, idMap));
+    setSavedFilters((prev) => remapSavedFilterIds(prev, idMap));
+    setExpandedIds((prev) => remapExpandedIds(prev, idMap));
+  }, []);
+
   // Build current PersistedProjectState snapshot
   const buildCurrentPersistedState = useCallback(
     (overrideScope?: ConfigScope): PersistedProjectState | null => {
@@ -333,7 +411,7 @@ export function App() {
       skipNextAutoSyncRef.current = true;
       setRawBom(parsed);
       setEditMode(false);
-      setAddPositionDialog({ open: false, parentItem: null });
+      setAddPositionDialog({ open: false, mode: 'add', parentItem: null, editingItem: null });
       setErrorMessage(null);
       setActiveTab('bom');
       setDepthSlider(1);
@@ -1258,7 +1336,7 @@ export function App() {
   );
 
   const handleRequestAppendChild = useCallback((parentItem: BomItem) => {
-    setAddPositionDialog({ open: true, parentItem });
+    setAddPositionDialog({ open: true, mode: 'add', parentItem, editingItem: null });
   }, []);
 
   const handleBatchSetParts = useCallback(
@@ -1613,16 +1691,27 @@ export function App() {
 
   const handleRemoveItem = useCallback(
     (item: BomItem) => {
-      // If it was added manually in an unreleased draft (never in any revision snapshot), drop cleanly from addedItems
-      const everReleased = revisionState.history.some((h) =>
-        getSnapshotActiveItemIds(h.snapshot)?.has(item.id)
-      );
-      if (item.isManuallyAdded && !everReleased && !revisionState.released) {
-        setBomEdits((prev) => ({
-          ...prev,
-          addedItems: prev.addedItems.filter((a) => a.id !== item.id),
-          removedItemIds: prev.removedItemIds.filter((id) => id !== item.id),
-        }));
+      // If it was added manually in the current working revision (never frozen in any released revision snapshot),
+      // drop it cleanly (along with any new children) and compact remaining uncommitted siblings!
+      if (item.isManuallyAdded && !releasedItemIds.has(item.id)) {
+        if (!rawBom) return;
+        const subtreeIds = collectAddedSubtreeIds(bomEdits, item.id);
+        const filteredEdits: BomEdits = {
+          quantityOverrides: Object.fromEntries(
+            Object.entries(bomEdits.quantityOverrides).filter(([k]) => !subtreeIds.has(k))
+          ),
+          removedItemIds: bomEdits.removedItemIds.filter((id) => !subtreeIds.has(id)),
+          addedItems: bomEdits.addedItems.filter((a) => !subtreeIds.has(a.id)),
+        };
+        const compacted = compactUncommittedAddedSiblings(
+          rawBom,
+          filteredEdits,
+          item.parentId,
+          releasedItemIds,
+          includeDoc
+        );
+        setBomEdits(compacted.bomEdits);
+        applyIdRemapToSecondaryState(compacted.idMap);
         return;
       }
       setBomEdits((prev) => {
@@ -1633,8 +1722,119 @@ export function App() {
         };
       });
     },
-    [revisionState.history, revisionState.released]
+    [rawBom, bomEdits, releasedItemIds, includeDoc, applyIdRemapToSecondaryState]
   );
+
+  const handleEditNewItem = useCallback((item: BomItem) => {
+    setAddPositionDialog({
+      open: true,
+      mode: 'edit',
+      parentItem: null,
+      editingItem: item,
+    });
+  }, []);
+
+  const handleSaveEditedNewItem = useCallback(
+    (
+      itemId: string,
+      patch: {
+        bauteilnummer: string;
+        anzahl: number;
+        bezeichnung1: string;
+        bezeichnung2: string;
+        beschreibung: string;
+      },
+      targetParentId: string | null
+    ) => {
+      if (!rawBom) return;
+      const existing = bomEdits.addedItems.find((a) => a.id === itemId);
+      if (!existing || releasedItemIds.has(itemId)) return;
+
+      const oldPartNum = existing.bauteilnummer.trim();
+      const newPartNum = patch.bauteilnummer.trim();
+
+      let nextEdits = updateAddedBomItem(bomEdits, itemId, patch);
+      let idMap: Record<string, string> = {};
+
+      if (targetParentId !== existing.parentId) {
+        const moved = moveAddedBomItem(
+          rawBom,
+          nextEdits,
+          itemId,
+          targetParentId,
+          releasedItemIds,
+          includeDoc
+        );
+        if (moved) {
+          nextEdits = moved.bomEdits;
+          idMap = moved.idMap;
+        }
+      }
+
+      setBomEdits(nextEdits);
+      applyIdRemapToSecondaryState(idMap);
+
+      if (targetParentId) {
+        const expandedTarget = idMap[targetParentId] ?? targetParentId;
+        setExpandedIds((prev) => {
+          const next = new Set(prev);
+          next.add(expandedTarget);
+          return next;
+        });
+      }
+
+      // If part number changed and no other item uses oldPartNum, migrate part-keyed Beistellteil settings cleanly
+      if (oldPartNum && newPartNum && oldPartNum !== newPartNum && bom) {
+        const oldStillUsedElsewhere = bom.items.some(
+          (it) => it.id !== itemId && it.bauteilnummer === oldPartNum
+        );
+        if (!oldStillUsedElsewhere) {
+          setBeistellConfig((prev) => {
+            const nextSupplied = prev.suppliedPartNumbers.map((bn) =>
+              bn === oldPartNum ? newPartNum : bn
+            );
+            const nextPhantoms = prev.phantomPartNumbers.map((bn) =>
+              bn === oldPartNum ? newPartNum : bn
+            );
+            const migrateMap = (m: Record<string, string>) => {
+              if (m[oldPartNum] === undefined) return m;
+              const copy = { ...m };
+              if (copy[newPartNum] === undefined) copy[newPartNum] = copy[oldPartNum];
+              delete copy[oldPartNum];
+              return copy;
+            };
+            return {
+              ...prev,
+              suppliedPartNumbers: Array.from(new Set(nextSupplied)),
+              phantomPartNumbers: Array.from(new Set(nextPhantoms)),
+              notes: migrateMap(prev.notes),
+              buyerAssignments: migrateMap(prev.buyerAssignments),
+              categoryAssignments: migrateMap(prev.categoryAssignments),
+            };
+          });
+        }
+      }
+    },
+    [rawBom, bom, bomEdits, releasedItemIds, includeDoc, applyIdRemapToSecondaryState]
+  );
+
+  const handleReorderNewItem = useCallback(
+    (item: BomItem, direction: 'up' | 'down') => {
+      const res = reorderAddedBomItem(bomEdits, item.id, direction, releasedItemIds);
+      if (!res) return;
+      setBomEdits(res.bomEdits);
+      applyIdRemapToSecondaryState(res.idMap);
+    },
+    [bomEdits, releasedItemIds, applyIdRemapToSecondaryState]
+  );
+
+  const handleCompactUncommittedNumbers = useCallback(() => {
+    if (!rawBom) return;
+    const res = compactAllUncommittedAddedItems(rawBom, bomEdits, releasedItemIds, includeDoc);
+    if (Object.keys(res.idMap).length === 0) return;
+    setBomEdits(res.bomEdits);
+    applyIdRemapToSecondaryState(res.idMap);
+  }, [rawBom, bomEdits, releasedItemIds, includeDoc, applyIdRemapToSecondaryState]);
 
   const handleRestoreItem = useCallback((itemId: string) => {
     setBomEdits((prev) => ({
@@ -2424,19 +2624,37 @@ export function App() {
                       <Pencil size={15} />
                       <strong>Bearbeitungsmodus aktiv:</strong>
                       <span>
-                        Mengen direkt anpassen (mit Reset auf Originalwert), Positionen hinten
-                        anhängen oder entfernen.
+                        Mengen anpassen, Positionen anhängen/entfernen; neu erstellte Positionen
+                        dieser Revision lassen sich umbenennen, umsortieren (▲▼) und verschieben.
                       </span>
                     </div>
                     <div className="edit-mode-banner-actions">
                       <button
                         type="button"
                         className="btn btn-primary btn-sm"
-                        onClick={() => setAddPositionDialog({ open: true, parentItem: null })}
+                        onClick={() =>
+                          setAddPositionDialog({
+                            open: true,
+                            mode: 'add',
+                            parentItem: null,
+                            editingItem: null,
+                          })
+                        }
                       >
                         <Plus size={14} />
                         Position hinten anhängen (Ebene 1)
                       </button>
+                      {hasCompactableNewItemNumbers && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={handleCompactUncommittedNumbers}
+                          title="Nummeriert neu erstellte Artikel dieser Revision lückenlos ab der nächsten freien Nummer (z.B. 135 → 33)"
+                        >
+                          <RotateCcw size={13} />
+                          Nummern neuer Artikel korrigieren
+                        </button>
+                      )}
                       {Object.keys(bomEdits.quantityOverrides).length > 0 && (
                         <button
                           type="button"
@@ -2494,9 +2712,14 @@ export function App() {
                 onUpdateItemNote={handleUpdateNoteFromBomTable}
                 extraHeaders={bom.extraHeaders}
                 editMode={editMode}
+                editableNewItemIds={editableNewItemIds}
+                canMoveUpIds={canMoveUpIds}
+                canMoveDownIds={canMoveDownIds}
                 onChangeItemQuantity={handleChangeItemQuantity}
                 onResetItemQuantity={handleResetItemQuantity}
                 onRequestAppendChild={handleRequestAppendChild}
+                onEditNewItem={handleEditNewItem}
+                onReorderNewItem={handleReorderNewItem}
                 onRemoveItem={handleRemoveItem}
                 onRestoreItem={handleRestoreItem}
               />
@@ -2724,16 +2947,56 @@ export function App() {
         />
       )}
 
-      {rawBom && addPositionDialog.open && (
+      {rawBom && bom && addPositionDialog.open && (
         <AddBomPositionModal
+          mode={addPositionDialog.mode}
           nextObjekt={getNextAppendObjekt(
             rawBom,
             bomEdits,
-            addPositionDialog.parentItem?.id ?? null
+            addPositionDialog.parentItem?.id ?? null,
+            includeDoc
           )}
           parentItem={addPositionDialog.parentItem}
+          editingItem={addPositionDialog.editingItem}
+          availableParents={(() => {
+            if (addPositionDialog.mode !== 'edit' || !addPositionDialog.editingItem) return [];
+            const forbidden = collectAddedSubtreeIds(bomEdits, addPositionDialog.editingItem.id);
+            const opts: TargetParentOption[] = [];
+            for (const it of bom.items) {
+              if (it.removalStatus === 'strikethrough') continue;
+              if (!includeDoc && it.isDoc) continue;
+              if (forbidden.has(it.id)) continue;
+              opts.push({
+                id: it.id,
+                objekt: it.objekt,
+                bauteilnummer: it.bauteilnummer,
+                bezeichnung1: it.bezeichnung1,
+                depth: it.depth,
+              });
+            }
+            return opts;
+          })()}
+          previewObjektForParent={(targetParentId) =>
+            getNextAppendObjekt(
+              rawBom,
+              bomEdits,
+              targetParentId,
+              includeDoc,
+              addPositionDialog.editingItem
+                ? collectAddedSubtreeIds(bomEdits, addPositionDialog.editingItem.id)
+                : undefined
+            )
+          }
           onAdd={handleAddPosition}
-          onClose={() => setAddPositionDialog({ open: false, parentItem: null })}
+          onSaveEdit={handleSaveEditedNewItem}
+          onClose={() =>
+            setAddPositionDialog({
+              open: false,
+              mode: 'add',
+              parentItem: null,
+              editingItem: null,
+            })
+          }
         />
       )}
 

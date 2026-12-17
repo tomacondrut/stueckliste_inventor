@@ -344,6 +344,34 @@ textarea {
   color: #ffffff;
 }
 
+.row-action-btn.edit {
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+  background: #eff6ff;
+}
+
+.row-action-btn.edit:hover {
+  background: #1d4ed8;
+  color: #ffffff;
+}
+
+.row-action-btn.move {
+  color: #475569;
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+
+.row-action-btn.move:hover:not(:disabled) {
+  background: #334155;
+  border-color: #334155;
+  color: #ffffff;
+}
+
+.row-action-btn:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
 .revision-header-btn {
   display: inline-flex;
   align-items: center;

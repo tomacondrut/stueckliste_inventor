@@ -11,6 +11,9 @@ import {
   Plus,
   Trash2,
   Undo2,
+  Pencil,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import type { BeistellteilConfig, BomItem, Buyer, Category } from '../types/bom';
 import type { FlattenedTreeRow } from '../utils/bomParser';
@@ -37,9 +40,14 @@ interface BomTreeTableProps {
   onUpdateItemNote: (item: BomItem, note: string) => void;
   extraHeaders: string[];
   editMode: boolean;
+  editableNewItemIds: Set<string>;
+  canMoveUpIds: Set<string>;
+  canMoveDownIds: Set<string>;
   onChangeItemQuantity: (item: BomItem, newQty: number) => void;
   onResetItemQuantity: (item: BomItem) => void;
   onRequestAppendChild: (parentItem: BomItem) => void;
+  onEditNewItem: (item: BomItem) => void;
+  onReorderNewItem: (item: BomItem, direction: 'up' | 'down') => void;
   onRemoveItem: (item: BomItem) => void;
   onRestoreItem: (itemId: string) => void;
 }
@@ -73,9 +81,14 @@ interface BomRowProps {
   onUpdateItemNote: (item: BomItem, note: string) => void;
   extraHeaders: string[];
   editMode: boolean;
+  isEditableNewItem: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
   onChangeItemQuantity: (item: BomItem, newQty: number) => void;
   onResetItemQuantity: (item: BomItem) => void;
   onRequestAppendChild: (parentItem: BomItem) => void;
+  onEditNewItem: (item: BomItem) => void;
+  onReorderNewItem: (item: BomItem, direction: 'up' | 'down') => void;
   onRemoveItem: (item: BomItem) => void;
   onRestoreItem: (itemId: string) => void;
 }
@@ -110,9 +123,14 @@ const BomRow = React.memo<BomRowProps>(
     onUpdateItemNote,
     extraHeaders,
     editMode,
+    isEditableNewItem,
+    canMoveUp,
+    canMoveDown,
     onChangeItemQuantity,
     onResetItemQuantity,
     onRequestAppendChild,
+    onEditNewItem,
+    onReorderNewItem,
     onRemoveItem,
     onRestoreItem,
   }) => {
@@ -400,6 +418,39 @@ const BomRow = React.memo<BomRowProps>(
                 </button>
               ) : (
                 <>
+                  {isEditableNewItem && (
+                    <>
+                      <button
+                        type="button"
+                        className="row-action-btn move"
+                        disabled={!canMoveUp}
+                        onClick={() => onReorderNewItem(item, 'up')}
+                        title="Neu erstellte Position nach oben verschieben"
+                        aria-label="Nach oben verschieben"
+                      >
+                        <ArrowUp size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="row-action-btn move"
+                        disabled={!canMoveDown}
+                        onClick={() => onReorderNewItem(item, 'down')}
+                        title="Neu erstellte Position nach unten verschieben"
+                        aria-label="Nach unten verschieben"
+                      >
+                        <ArrowDown size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="row-action-btn edit"
+                        onClick={() => onEditNewItem(item)}
+                        title={`Position ${item.objekt} umbenennen, bearbeiten oder in andere Baugruppe verschieben`}
+                        aria-label="Position bearbeiten"
+                      >
+                        <Pencil size={12} />
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     className="row-action-btn add"
@@ -441,12 +492,18 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
   onUpdateItemNote,
   extraHeaders,
   editMode,
+  editableNewItemIds,
+  canMoveUpIds,
+  canMoveDownIds,
   onChangeItemQuantity,
   onResetItemQuantity,
   onRequestAppendChild,
+  onEditNewItem,
+  onReorderNewItem,
   onRemoveItem,
   onRestoreItem,
 }) => {
+  const hasEditableNewItems = editableNewItemIds.size > 0;
   const columns: ColumnDef[] = useMemo(
     () => [
       { id: 'objekt', defaultWidth: 185, minWidth: 100 },
@@ -461,9 +518,17 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
       { id: 'buyer', defaultWidth: 140, minWidth: 95 },
       { id: 'category', defaultWidth: 135, minWidth: 95 },
       { id: 'note', defaultWidth: 145, minWidth: 90 },
-      ...(editMode ? [{ id: 'edit_actions', defaultWidth: 74, minWidth: 66 }] : []),
+      ...(editMode
+        ? [
+            {
+              id: 'edit_actions',
+              defaultWidth: hasEditableNewItems ? 148 : 74,
+              minWidth: hasEditableNewItems ? 132 : 66,
+            },
+          ]
+        : []),
     ],
-    [extraHeaders, editMode]
+    [extraHeaders, editMode, hasEditableNewItems]
   );
 
   const { getWidth, startResize, resetColumn, resetAllColumns, totalWidth } = useColumnWidths(
@@ -683,9 +748,14 @@ export const BomTreeTable: React.FC<BomTreeTableProps> = ({
                   onUpdateItemNote={onUpdateItemNote}
                   extraHeaders={extraHeaders}
                   editMode={editMode}
+                  isEditableNewItem={editableNewItemIds.has(item.id)}
+                  canMoveUp={canMoveUpIds.has(item.id)}
+                  canMoveDown={canMoveDownIds.has(item.id)}
                   onChangeItemQuantity={onChangeItemQuantity}
                   onResetItemQuantity={onResetItemQuantity}
                   onRequestAppendChild={onRequestAppendChild}
+                  onEditNewItem={onEditNewItem}
+                  onReorderNewItem={onReorderNewItem}
                   onRemoveItem={onRemoveItem}
                   onRestoreItem={onRestoreItem}
                 />
