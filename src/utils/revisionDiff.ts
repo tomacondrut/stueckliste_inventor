@@ -992,8 +992,12 @@ function buildBomSummaryMapFast(
           (it.bauteilnummer.length > 0 && suppliedPartSet.has(it.bauteilnummer)));
 
       const isB = directlyMarked && (allowDouble || !coveredBySealedBeistell);
+      const hasVisChildren = it.childrenIds.some((cid) => {
+        const c = bom.byId[cid];
+        return c && c.removalStatus !== 'strikethrough' && c.totalAnzahl > 0 && (includeDoc || !c.isDoc);
+      });
       const isPhantom =
-        isB && it.bauteilnummer.length > 0 && phantomPartSet.has(it.bauteilnummer);
+        isB && hasVisChildren && it.bauteilnummer.length > 0 && phantomPartSet.has(it.bauteilnummer);
 
       let buyer = '';
       let cat = '';

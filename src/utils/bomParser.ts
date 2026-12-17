@@ -234,14 +234,26 @@ function normalizeHeader(h: unknown): string {
 
 function parseNumber(val: unknown): { num: number; raw: string } {
   if (typeof val === 'number' && !Number.isNaN(val)) {
-    return { num: val, raw: String(val) };
+    return { num: Math.max(0, val), raw: String(val) };
   }
   const raw = String(val ?? '').trim();
   if (!raw) return { num: 1, raw: '1' };
-  const cleaned = raw.replace(',', '.').match(/-?\d+(\.\d+)?/);
+  let normalized = raw;
+  if (normalized.includes('.') && normalized.includes(',')) {
+    if (normalized.lastIndexOf(',') > normalized.lastIndexOf('.')) {
+      // German format: 1.200,5 -> 1200.5
+      normalized = normalized.replace(/\./g, '').replace(',', '.');
+    } else {
+      // English format: 1,200.5 -> 1200.5
+      normalized = normalized.replace(/,/g, '');
+    }
+  } else if (normalized.includes(',')) {
+    normalized = normalized.replace(',', '.');
+  }
+  const cleaned = normalized.match(/-?\d+(\.\d+)?/);
   if (cleaned) {
     const num = parseFloat(cleaned[0]);
-    return { num: Number.isNaN(num) ? 1 : num, raw };
+    return { num: Number.isNaN(num) ? 1 : Math.max(0, num), raw };
   }
   return { num: 1, raw };
 }
@@ -555,6 +567,7 @@ export function getBeistellteilAncestor(
   for (const ancId of item.ancestorPathIds) {
     const anc = bom.byId[ancId];
     if (!anc) continue;
+    if (anc.removalStatus === 'strikethrough' || anc.totalAnzahl <= 0) continue;
     if (!includeDoc && anc.isDoc) continue;
     if (isItemBeistellteil(anc, config)) {
       if (respectPhantoms && isItemPhantomAssembly(anc, config)) {
@@ -580,6 +593,7 @@ export function getNearestPhantomBeistellAncestor(
   for (let i = item.ancestorPathIds.length - 1; i >= 0; i--) {
     const anc = bom.byId[item.ancestorPathIds[i]];
     if (!anc) continue;
+    if (anc.removalStatus === 'strikethrough' || anc.totalAnzahl <= 0) continue;
     if (!includeDoc && anc.isDoc) continue;
     if (isItemBeistellteil(anc, config) && isItemPhantomAssembly(anc, config)) {
       return anc;
@@ -633,7 +647,7 @@ export function getPhantomContainedParts(
 
       const childHasVisChildren = child.childrenIds.some((gcId) => {
         const gc = bom.byId[gcId];
-        return gc && (includeDoc || !gc.isDoc) && gc.totalAnzahl > 0;
+        return gc && gc.removalStatus !== 'strikethrough' && (includeDoc || !gc.isDoc) && gc.totalAnzahl > 0;
       });
       if (childHasVisChildren && isItemPhantomAssembly(child, config)) {
         collectChildren(child);
@@ -756,8 +770,7 @@ export function evaluateFilterVisibility(
     }
 
     if (bomBuyerFilter !== null) {
-      if (item.totalAnzahl <= 0) return false;
-      if (!isItemBeistellteil(item, beistellConfig)) return false;
+      if (!isEffectiveBeistellteil(item, bom, beistellConfig, includeDoc)) return false;
       const bId = getItemBuyerId(item, beistellConfig);
       if (!matchesBuyerFilter(bId, [bomBuyerFilter])) return false;
     }
@@ -849,62 +862,42 @@ export function sortItemIds(
     const a = byId[idA];
     const b = byId[idB];
     if (!a || !b) return 0;
-
     if (sortMode === 'numbering') {
       return comparePathSegments(a.pathSegments, b.pathSegments);
     }
-    if (sortMode === 'category_asc' && beistellConfig) {
-      const catA = getCategoryById(beistellConfig, getItemCategoryId(a, beistellConfig));
-      const catB = getCategoryById(beistellConfig, getItemCategoryId(b, beistellConfig));
-      if (catA && !catB) return -1;
-      if (!catA && catB) return 1;
-      if (catA && catB) {
-        const cmpCat = catA.name.localeCompare(catB.name, 'de', {
-          numeric: true,
-          sensitivity: 'base',
-        });
-        if (cmpCat !== 0) return cmpCat;
-      }
-      const cmpBez = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
-        numeric: true,
-        sensitivity: 'base',
-      });
-      if (cmpBez !== 0) return cmpBez;
-      return comparePathSegments(a.pathSegments, b.pathSegments);
-    }
-    if (sortMode === 'qty_desc' || sortMode === 'qty_asc') {
-      const dir = sortMode === 'qty_desc' ? -1 : 1;
-      if (a.totalAnzahl !== b.totalAnzahl) return (a.totalAnzahl - b.totalAnzahl) * dir;
-      const cmpBez = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
-        numeric: true,
-        sensitivity: 'base',
-      });
-      if (cmpBez !== 0) return cmpBez;
-      return comparePathSegments(a.pathSegments, b.pathSegments);
-    }
-    if (sortMode === 'alpha_asc' || sortMode === 'alpha_desc') {
-      const dir = sortMode === 'alpha_asc' ? 1 : -1;
-      const cmp1 = a.bezeichnung1.localeCompare(b.bezeichnung1, 'de', {
-        numeric: true,
-        sensitivity: 'base',
-      });
-      if (cmp1 !== 0) return cmp1 * dir;
-      const cmp2 = a.bezeichnung2.localeCompare(b.bezeichnung2, 'de', {
-        numeric: true,
-        sensitivity: 'base',
-      });
-      if (cmp2 !== 0) return cmp2 * dir;
-      return comparePathSegments(a.pathSegments, b.pathSegments);
-    }
-    if (sortMode === 'partnumber_asc') {
-      const cmp = a.bauteilnummer.localeCompare(b.bauteilnummer, 'de', {
-        numeric: true,
-        sensitivity: 'base',
-      });
-      if (cmp !== 0) return cmp;
-      return comparePathSegments(a.pathSegments, b.pathSegments);
-    }
-    return 0;
+    return compareSortableRecords(
+      {
+        pathSegments: a.pathSegments,
+        bauteilnummer: a.bauteilnummer,
+        bezeichnung1: a.bezeichnung1,
+        bezeichnung2: a.bezeichnung2,
+        beschreibung: a.beschreibung,
+        totalAnzahl: a.totalAnzahl,
+        anzahlPerAssembly: a.anzahl,
+        buyerName: beistellConfig
+          ? getBuyerById(beistellConfig, getItemBuyerId(a, beistellConfig))?.name ?? ''
+          : '',
+        categoryName: beistellConfig
+          ? getCategoryById(beistellConfig, getItemCategoryId(a, beistellConfig))?.name ?? ''
+          : '',
+      },
+      {
+        pathSegments: b.pathSegments,
+        bauteilnummer: b.bauteilnummer,
+        bezeichnung1: b.bezeichnung1,
+        bezeichnung2: b.bezeichnung2,
+        beschreibung: b.beschreibung,
+        totalAnzahl: b.totalAnzahl,
+        anzahlPerAssembly: b.anzahl,
+        buyerName: beistellConfig
+          ? getBuyerById(beistellConfig, getItemBuyerId(b, beistellConfig))?.name ?? ''
+          : '',
+        categoryName: beistellConfig
+          ? getCategoryById(beistellConfig, getItemCategoryId(b, beistellConfig))?.name ?? ''
+          : '',
+      },
+      sortMode
+    );
   });
   return arr;
 }
@@ -946,7 +939,7 @@ export function buildFlattenedTree(
       if (!visibleIds.has(cid)) continue;
       const childItem = bom.byId[cid];
       const childSelf =
-        childItem && childItem.totalAnzahl > 0
+        childItem && childItem.removalStatus !== 'strikethrough' && childItem.totalAnzahl > 0
           ? isItemBeistellteil(childItem, beistellConfig)
           : false;
       const childSub = computeBeistellFlag(cid);
@@ -1152,7 +1145,7 @@ export function buildAggregatedBeistellteile(
     const topItem = bom.byId[item.topLevelId] ?? item;
     const hasVisibleChildren = item.childrenIds.some((cid) => {
       const c = bom.byId[cid];
-      return c && (includeDoc || !c.isDoc);
+      return c && c.removalStatus !== 'strikethrough' && c.totalAnzahl > 0 && (includeDoc || !c.isDoc);
     });
     const isPhantom = hasVisibleChildren && isItemPhantomAssembly(item, beistellConfig);
 
@@ -1303,7 +1296,7 @@ export function buildBeistellteileByAssembly(
 
     const hasVisibleChildren = item.childrenIds.some((cid) => {
       const c = bom.byId[cid];
-      return c && (includeDoc || !c.isDoc);
+      return c && c.removalStatus !== 'strikethrough' && c.totalAnzahl > 0 && (includeDoc || !c.isDoc);
     });
     const isPhantom = hasVisibleChildren && isItemPhantomAssembly(item, beistellConfig);
 
@@ -1518,7 +1511,7 @@ export function buildLieferabstimmungGroups(
 
     const hasVisibleChildren = item.childrenIds.some((cid) => {
       const c = bom.byId[cid];
-      return c && c.removalStatus !== 'strikethrough' && (includeDoc || !c.isDoc);
+      return c && c.removalStatus !== 'strikethrough' && c.totalAnzahl > 0 && (includeDoc || !c.isDoc);
     });
 
     const isPhantom = hasVisibleChildren && isItemPhantomAssembly(item, beistellConfig);
@@ -1552,6 +1545,7 @@ export function buildLieferabstimmungGroups(
           for (let ai = phantomIdx + 1; ai < item.ancestorPathIds.length; ai++) {
             const mid = bom.byId[item.ancestorPathIds[ai]];
             if (!mid) continue;
+            if (mid.removalStatus === 'strikethrough' || mid.totalAnzahl <= 0) continue;
             if (!includeDoc && mid.isDoc) continue;
             if (!isItemPhantomAssembly(mid, beistellConfig)) {
               coveredBySubAssembly = true;

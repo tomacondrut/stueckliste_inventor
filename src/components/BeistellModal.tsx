@@ -85,7 +85,10 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
   const [batchCategoryId, setBatchCategoryId] = useState<string>('');
 
   const visibleBomItems = useMemo(
-    () => bom.items.filter((i) => includeDoc || !i.isDoc),
+    () =>
+      bom.items.filter(
+        (i) => i.removalStatus !== 'strikethrough' && (includeDoc || !i.isDoc)
+      ),
     [bom.items, includeDoc]
   );
 
@@ -99,7 +102,7 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
         : getBeistellteilAncestor(item, bom, beistellConfig, includeDoc, true) !== null;
       const hasVisibleChildren = item.childrenIds.some((cid) => {
         const c = bom.byId[cid];
-        return c && (includeDoc || !c.isDoc);
+        return c && c.removalStatus !== 'strikethrough' && c.totalAnzahl > 0 && (includeDoc || !c.isDoc);
       });
       const existing = map.get(item.bauteilnummer);
       if (existing) {
@@ -155,7 +158,10 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
 
       if (buyerFilter) {
         if (!row.someSelected) continue;
-        const bId = beistellConfig.buyerAssignments[row.bauteilnummer] ?? null;
+        const firstOcc = row.occurrences[0];
+        const bId = firstOcc
+          ? getItemBuyerId(firstOcc, beistellConfig)
+          : beistellConfig.buyerAssignments[row.bauteilnummer] ?? null;
         if (!matchesBuyerFilter(bId, [buyerFilter])) continue;
       }
 
@@ -199,12 +205,12 @@ export const BeistellModal: React.FC<BeistellModalProps> = ({
       if (onlyAssemblies) {
         const hasVis = item.childrenIds.some((cid) => {
           const c = bom.byId[cid];
-          return c && (includeDoc || !c.isDoc);
+          return c && c.removalStatus !== 'strikethrough' && c.totalAnzahl > 0 && (includeDoc || !c.isDoc);
         });
         if (!hasVis) return false;
       }
       if (buyerFilter) {
-        if (!isItemBeistellteil(item, beistellConfig)) return false;
+        if (!isEffectiveBeistellteil(item, bom, beistellConfig, includeDoc)) return false;
         const bId = getItemBuyerId(item, beistellConfig);
         if (!matchesBuyerFilter(bId, [buyerFilter])) return false;
       }

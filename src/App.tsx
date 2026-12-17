@@ -58,9 +58,11 @@ import {
   evaluateFilterVisibility,
   formatQty,
   getExpandedIdsForDepth,
+  isDocNumber,
   isItemBeistellteil,
   normalizeBeistellConfig,
   parseBomWithEmbeddedConfig,
+  roundQty,
 } from './utils/bomParser';
 import { createDemoBom } from './utils/demoData';
 import { generateSupplierPdf } from './utils/pdfExporter';
@@ -106,6 +108,9 @@ import {
   getRemovedItemsOverview,
   moveAddedBomItem,
   normalizeBomEdits,
+  purgeBeistellConfigIds,
+  purgeExpandedIds,
+  purgeSavedFilterIds,
   remapBeistellConfigIds,
   remapExpandedIds,
   remapSavedFilterIds,
@@ -281,6 +286,7 @@ export function App() {
     for (const a of bomEdits.addedItems) {
       if (releasedItemIds.has(a.id) || removedSet.has(a.id)) continue;
       editable.add(a.id);
+      if (!includeDoc && isDocNumber(a.bauteilnummer)) continue;
       const pKey = a.parentId ?? '__ROOT__';
       const arr = byParent.get(pKey) ?? [];
       arr.push({
@@ -309,7 +315,7 @@ export function App() {
     }
 
     return { editableNewItemIds: editable, canMoveUpIds: up, canMoveDownIds: down };
-  }, [bomEdits.addedItems, bomEdits.removedItemIds, releasedItemIds]);
+  }, [bomEdits.addedItems, bomEdits.removedItemIds, releasedItemIds, includeDoc]);
 
   // Detect if any uncommitted newly added item has an outdated/gap Objekt number (e.g. 135 instead of 33)
   const hasCompactableNewItemNumbers = useMemo(() => {
@@ -941,11 +947,12 @@ export function App() {
     setConfigSourceNotice('Globales Profil angewendet');
   }, [applyLoadedConfigObject]);
 
-  // Occurrence counts per Bauteilnummer (respecting DOC toggle)
+  // Occurrence counts per Bauteilnummer (respecting DOC toggle & excluding removed strikethrough rows)
   const partOccurrenceCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     if (!bom) return counts;
     for (const item of bom.items) {
+      if (item.removalStatus === 'strikethrough') continue;
       if (!includeDoc && item.isDoc) continue;
       if (item.bauteilnummer) {
         counts[item.bauteilnummer] = (counts[item.bauteilnummer] ?? 0) + 1;
@@ -1229,7 +1236,7 @@ export function App() {
         out.push({
           ...group,
           entries: matchingEntries,
-          totalPieces: matchingEntries.reduce((s, e) => s + e.totalAnzahl, 0),
+          totalPieces: roundQty(matchingEntries.reduce((s, e) => s + e.totalAnzahl, 0)),
         });
       }
     }
@@ -1254,7 +1261,7 @@ export function App() {
   }, [aggregatedFasteners, quickSearchTokens]);
 
   const totalBeistellPieces = useMemo(
-    () => allAggregatedBeistellteile.reduce((acc, a) => acc + a.totalAnzahl, 0),
+    () => roundQty(allAggregatedBeistellteile.reduce((acc, a) => acc + a.totalAnzahl, 0)),
     [allAggregatedBeistellteile]
   );
 
@@ -1425,14 +1432,25 @@ export function App() {
     []
   );
 
-  const handleAssignBuyerKey = useCallback((key: string, buyerId: string | null) => {
-    setBeistellConfig((prev) => {
-      const next = { ...prev.buyerAssignments };
-      if (buyerId) next[key] = buyerId;
-      else delete next[key];
-      return { ...prev, buyerAssignments: next };
-    });
-  }, []);
+  const handleAssignBuyerKey = useCallback(
+    (key: string, buyerId: string | null) => {
+      setBeistellConfig((prev) => {
+        const next = { ...prev.buyerAssignments };
+        if (buyerId) next[key] = buyerId;
+        else delete next[key];
+        // When updating part-wide (key is a Bauteilnummer, not a position ID), clear stale per-position overrides
+        if (bom && !bom.byId[key]) {
+          for (const it of bom.items) {
+            if (it.bauteilnummer === key && next[it.id] !== undefined) {
+              delete next[it.id];
+            }
+          }
+        }
+        return { ...prev, buyerAssignments: next };
+      });
+    },
+    [bom]
+  );
 
   const handleAssignBuyerFromTable = useCallback(
     (item: BomItem, buyerId: string | null) => {
@@ -1475,16 +1493,27 @@ export function App() {
       };
     });
     setActiveBuyerFilter((prev) => (prev === buyerId ? null : prev));
+    setBomBuyerFilter((prev) => (prev === buyerId ? null : prev));
   }, []);
 
-  const handleAssignCategoryKey = useCallback((key: string, categoryId: string | null) => {
-    setBeistellConfig((prev) => {
-      const next = { ...prev.categoryAssignments };
-      if (categoryId) next[key] = categoryId;
-      else delete next[key];
-      return { ...prev, categoryAssignments: next };
-    });
-  }, []);
+  const handleAssignCategoryKey = useCallback(
+    (key: string, categoryId: string | null) => {
+      setBeistellConfig((prev) => {
+        const next = { ...prev.categoryAssignments };
+        if (categoryId) next[key] = categoryId;
+        else delete next[key];
+        if (bom && !bom.byId[key]) {
+          for (const it of bom.items) {
+            if (it.bauteilnummer === key && next[it.id] !== undefined) {
+              delete next[it.id];
+            }
+          }
+        }
+        return { ...prev, categoryAssignments: next };
+      });
+    },
+    [bom]
+  );
 
   const handleAssignCategoryFromTable = useCallback(
     (item: BomItem, categoryId: string | null) => {
@@ -1530,10 +1559,10 @@ export function App() {
 
   const handleAssignAllFastenersToBeistellteile = useCallback(
     (buyerId: string | null, categoryId: string | null) => {
-      const partNumbers = aggregatedFasteners
+      const partNumbers = filteredAggregatedFasteners
         .map((f) => f.bauteilnummer)
         .filter((bn) => bn.length > 0);
-      const noPartItems = aggregatedFasteners
+      const noPartItems = filteredAggregatedFasteners
         .filter((f) => !f.bauteilnummer)
         .flatMap((f) => f.usages.map((u) => u.item));
 
@@ -1544,7 +1573,7 @@ export function App() {
         handleBatchSetPositions(noPartItems, true, buyerId, categoryId);
       }
     },
-    [aggregatedFasteners, handleBatchSetParts, handleBatchSetPositions]
+    [filteredAggregatedFasteners, handleBatchSetParts, handleBatchSetPositions]
   );
 
   const handleRemoveAssemblyEntry = useCallback(
@@ -1582,15 +1611,24 @@ export function App() {
     [setPartBeistellteil, handleBatchSetPositions]
   );
 
-  const handleUpdateNote = useCallback((key: string, note: string) => {
-    setBeistellConfig((prev) => ({
-      ...prev,
-      notes: {
-        ...prev.notes,
-        [key]: note,
-      },
-    }));
-  }, []);
+  const handleUpdateNote = useCallback(
+    (key: string, note: string) => {
+      setBeistellConfig((prev) => {
+        const next = { ...prev.notes };
+        if (note) next[key] = note;
+        else delete next[key];
+        if (bom && !bom.byId[key]) {
+          for (const it of bom.items) {
+            if (it.bauteilnummer === key && next[it.id] !== undefined) {
+              delete next[it.id];
+            }
+          }
+        }
+        return { ...prev, notes: next };
+      });
+    },
+    [bom]
+  );
 
   const handleUpdateNoteFromBomTable = useCallback(
     (item: BomItem, note: string) => {
@@ -1675,14 +1713,15 @@ export function App() {
       }
       if (markAsBeistellteil) {
         setBeistellConfig((prev) => {
+          const excludedPositions = prev.excludedPositions.filter((id) => id !== spec.id);
           if (spec.bauteilnummer) {
             const set = new Set(prev.suppliedPartNumbers);
             set.add(spec.bauteilnummer);
-            return { ...prev, suppliedPartNumbers: Array.from(set) };
+            return { ...prev, suppliedPartNumbers: Array.from(set), excludedPositions };
           }
           const posSet = new Set(prev.suppliedPositions);
           posSet.add(spec.id);
-          return { ...prev, suppliedPositions: Array.from(posSet) };
+          return { ...prev, suppliedPositions: Array.from(posSet), excludedPositions };
         });
       }
     },
@@ -1711,7 +1750,16 @@ export function App() {
           includeDoc
         );
         setBomEdits(compacted.bomEdits);
-        applyIdRemapToSecondaryState(compacted.idMap);
+        // Purge deleted uncommitted subtree IDs FIRST so compacted siblings or newly added items never inherit ghost metadata
+        setBeistellConfig((prev) =>
+          remapBeistellConfigIds(purgeBeistellConfigIds(prev, subtreeIds), compacted.idMap)
+        );
+        setSavedFilters((prev) =>
+          remapSavedFilterIds(purgeSavedFilterIds(prev, subtreeIds), compacted.idMap)
+        );
+        setExpandedIds((prev) =>
+          remapExpandedIds(purgeExpandedIds(prev, subtreeIds), compacted.idMap)
+        );
         return;
       }
       setBomEdits((prev) => {
@@ -1783,33 +1831,73 @@ export function App() {
         });
       }
 
-      // If part number changed and no other item uses oldPartNum, migrate part-keyed Beistellteil settings cleanly
-      if (oldPartNum && newPartNum && oldPartNum !== newPartNum && bom) {
+      // Migrate part-keyed Beistellteil settings cleanly when part number changes or is cleared
+      const finalItemId = idMap[itemId] ?? itemId;
+      if (oldPartNum && oldPartNum !== newPartNum && bom) {
         const oldStillUsedElsewhere = bom.items.some(
-          (it) => it.id !== itemId && it.bauteilnummer === oldPartNum
+          (it) =>
+            it.id !== itemId &&
+            it.removalStatus !== 'strikethrough' &&
+            it.bauteilnummer === oldPartNum
         );
-        if (!oldStillUsedElsewhere) {
+        if (newPartNum) {
+          if (!oldStillUsedElsewhere) {
+            setBeistellConfig((prev) => {
+              const nextSupplied = prev.suppliedPartNumbers.map((bn) =>
+                bn === oldPartNum ? newPartNum : bn
+              );
+              const nextPhantoms = prev.phantomPartNumbers.map((bn) =>
+                bn === oldPartNum ? newPartNum : bn
+              );
+              const migrateMap = (m: Record<string, string>) => {
+                if (m[oldPartNum] === undefined) return m;
+                const copy = { ...m };
+                if (copy[newPartNum] === undefined) copy[newPartNum] = copy[oldPartNum];
+                delete copy[oldPartNum];
+                return copy;
+              };
+              return {
+                ...prev,
+                suppliedPartNumbers: Array.from(new Set(nextSupplied)),
+                phantomPartNumbers: Array.from(new Set(nextPhantoms)),
+                notes: migrateMap(prev.notes),
+                buyerAssignments: migrateMap(prev.buyerAssignments),
+                categoryAssignments: migrateMap(prev.categoryAssignments),
+              };
+            });
+          }
+        } else {
+          // Part number cleared: preserve Beistellteil/buyer/category/note as position-keyed on finalItemId
           setBeistellConfig((prev) => {
-            const nextSupplied = prev.suppliedPartNumbers.map((bn) =>
-              bn === oldPartNum ? newPartNum : bn
-            );
-            const nextPhantoms = prev.phantomPartNumbers.map((bn) =>
-              bn === oldPartNum ? newPartNum : bn
-            );
-            const migrateMap = (m: Record<string, string>) => {
+            const wasSuppliedByPart =
+              prev.suppliedPartNumbers.includes(oldPartNum) &&
+              !prev.excludedPositions.includes(finalItemId);
+            const nextSuppliedPositions = wasSuppliedByPart
+              ? Array.from(new Set([...prev.suppliedPositions, finalItemId]))
+              : prev.suppliedPositions;
+            const nextExcludedPositions = prev.excludedPositions.filter((id) => id !== finalItemId);
+            const nextSuppliedPartNumbers = oldStillUsedElsewhere
+              ? prev.suppliedPartNumbers
+              : prev.suppliedPartNumbers.filter((bn) => bn !== oldPartNum);
+            const nextPhantoms = oldStillUsedElsewhere
+              ? prev.phantomPartNumbers
+              : prev.phantomPartNumbers.filter((bn) => bn !== oldPartNum);
+            const migrateToPos = (m: Record<string, string>) => {
               if (m[oldPartNum] === undefined) return m;
               const copy = { ...m };
-              if (copy[newPartNum] === undefined) copy[newPartNum] = copy[oldPartNum];
-              delete copy[oldPartNum];
+              if (copy[finalItemId] === undefined) copy[finalItemId] = copy[oldPartNum];
+              if (!oldStillUsedElsewhere) delete copy[oldPartNum];
               return copy;
             };
             return {
               ...prev,
-              suppliedPartNumbers: Array.from(new Set(nextSupplied)),
-              phantomPartNumbers: Array.from(new Set(nextPhantoms)),
-              notes: migrateMap(prev.notes),
-              buyerAssignments: migrateMap(prev.buyerAssignments),
-              categoryAssignments: migrateMap(prev.categoryAssignments),
+              suppliedPartNumbers: nextSuppliedPartNumbers,
+              suppliedPositions: nextSuppliedPositions,
+              excludedPositions: nextExcludedPositions,
+              phantomPartNumbers: nextPhantoms,
+              notes: migrateToPos(prev.notes),
+              buyerAssignments: migrateToPos(prev.buyerAssignments),
+              categoryAssignments: migrateToPos(prev.categoryAssignments),
             };
           });
         }
@@ -1820,12 +1908,12 @@ export function App() {
 
   const handleReorderNewItem = useCallback(
     (item: BomItem, direction: 'up' | 'down') => {
-      const res = reorderAddedBomItem(bomEdits, item.id, direction, releasedItemIds);
+      const res = reorderAddedBomItem(bomEdits, item.id, direction, releasedItemIds, includeDoc);
       if (!res) return;
       setBomEdits(res.bomEdits);
       applyIdRemapToSecondaryState(res.idMap);
     },
-    [bomEdits, releasedItemIds, applyIdRemapToSecondaryState]
+    [bomEdits, releasedItemIds, includeDoc, applyIdRemapToSecondaryState]
   );
 
   const handleCompactUncommittedNumbers = useCallback(() => {

@@ -60,6 +60,8 @@ export const FastenerFilterModal: React.FC<FastenerFilterModalProps> = ({
       { key: string; bn: string; bez1: string; bez2: string; count: number }
     >();
     for (const item of bom.items) {
+      if (item.removalStatus === 'strikethrough') continue;
+      if (item.totalAnzahl <= 0) continue;
       if (!includeDoc && item.isDoc) continue;
       const key = getPartGroupKey(item);
       if (candidateKeySet.has(key)) continue;

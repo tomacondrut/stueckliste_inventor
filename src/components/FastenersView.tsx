@@ -63,6 +63,10 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
   const [targetBuyerId, setTargetBuyerId] = useState<string>(defaultFastenerBuyer);
   const [targetCategoryId, setTargetCategoryId] = useState<string>(defaultFastenerCat);
   const [assignedFeedback, setAssignedFeedback] = useState<string | null>(null);
+  const effectiveTargetBuyerId = buyers.some((b) => b.id === targetBuyerId) ? targetBuyerId : '';
+  const effectiveTargetCategoryId = categories.some((c) => c.id === targetCategoryId)
+    ? targetCategoryId
+    : '';
   const columns: ColumnDef[] = useMemo(
     () => [
       { id: 'pos', defaultWidth: 46, minWidth: 38 },
@@ -189,7 +193,7 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
               <select
                 className="select-input"
                 style={{ fontSize: 12, padding: '4px 8px' }}
-                value={targetBuyerId}
+                value={effectiveTargetBuyerId}
                 onChange={(e) => setTargetBuyerId(e.target.value)}
                 title="Einkäufer / Lieferant für dieses Befestigungsmaterial"
               >
@@ -203,7 +207,7 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
               <select
                 className="select-input"
                 style={{ fontSize: 12, padding: '4px 8px' }}
-                value={targetCategoryId}
+                value={effectiveTargetCategoryId}
                 onChange={(e) => setTargetCategoryId(e.target.value)}
                 title="Kategorie für dieses Befestigungsmaterial"
               >
@@ -218,7 +222,10 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
                 type="button"
                 className="btn btn-sm btn-amber"
                 onClick={() => {
-                  onAssignAllToBeistellteile(targetBuyerId || null, targetCategoryId || null);
+                  onAssignAllToBeistellteile(
+                    effectiveTargetBuyerId || null,
+                    effectiveTargetCategoryId || null
+                  );
                   setAssignedFeedback(
                     `${items.length} Befestigungsartikel als Beistellteile zugewiesen.`
                   );

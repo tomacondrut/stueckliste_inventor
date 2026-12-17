@@ -186,13 +186,18 @@ function remapRecordKeys<T>(
 ): Record<string, T> {
   let changed = false;
   const next: Record<string, T> = {};
+  // Write untouched entries first, then remapped entries so active moved/swapped keys never get overwritten
+  for (const [k, v] of Object.entries(record)) {
+    const mapped = idMap[k];
+    if (!mapped || mapped === k) {
+      next[k] = v;
+    }
+  }
   for (const [k, v] of Object.entries(record)) {
     const mapped = idMap[k];
     if (mapped && mapped !== k) {
       next[mapped] = v;
       changed = true;
-    } else {
-      next[k] = v;
     }
   }
   return changed ? next : record;
@@ -266,6 +271,87 @@ export function remapExpandedIds(
   return changed ? next : expandedIds;
 }
 
+/**
+ * Purges position-keyed entries for deleted uncommitted item IDs so a subsequently added item
+ * reusing the same compacted Objekt number never inherits stale Beistellteil/buyer/category/note data.
+ */
+export function purgeBeistellConfigIds(
+  config: BeistellteilConfig,
+  deletedIds: Set<string>
+): BeistellteilConfig {
+  if (deletedIds.size === 0) return config;
+  const filterRecord = <T,>(rec: Record<string, T>): Record<string, T> => {
+    let changed = false;
+    const out: Record<string, T> = {};
+    for (const [k, v] of Object.entries(rec)) {
+      if (deletedIds.has(k)) {
+        changed = true;
+      } else {
+        out[k] = v;
+      }
+    }
+    return changed ? out : rec;
+  };
+  const suppliedPositions = config.suppliedPositions.filter((id) => !deletedIds.has(id));
+  const excludedPositions = config.excludedPositions.filter((id) => !deletedIds.has(id));
+  const notes = filterRecord(config.notes);
+  const buyerAssignments = filterRecord(config.buyerAssignments);
+  const categoryAssignments = filterRecord(config.categoryAssignments);
+  if (
+    suppliedPositions.length === config.suppliedPositions.length &&
+    excludedPositions.length === config.excludedPositions.length &&
+    notes === config.notes &&
+    buyerAssignments === config.buyerAssignments &&
+    categoryAssignments === config.categoryAssignments
+  ) {
+    return config;
+  }
+  return {
+    ...config,
+    suppliedPositions,
+    excludedPositions,
+    notes,
+    buyerAssignments,
+    categoryAssignments,
+  };
+}
+
+export function purgeSavedFilterIds(
+  filters: SavedFilter[],
+  deletedIds: Set<string>
+): SavedFilter[] {
+  if (deletedIds.size === 0) return filters;
+  let anyChanged = false;
+  const next = filters.map((f) => {
+    if (f.groupMode !== 'by_position') return f;
+    const matchedKeys = f.matchedKeys.filter((k) => !deletedIds.has(k));
+    const checkedKeys = f.checkedKeys.filter((k) => !deletedIds.has(k));
+    if (matchedKeys.length === f.matchedKeys.length && checkedKeys.length === f.checkedKeys.length) {
+      return f;
+    }
+    anyChanged = true;
+    return { ...f, matchedKeys, checkedKeys };
+  });
+  return anyChanged ? next : filters;
+}
+
+export function purgeExpandedIds(
+  expandedIds: Set<string>,
+  deletedIds: Set<string>
+): Set<string> {
+  if (deletedIds.size === 0) return expandedIds;
+  let changed = false;
+  const next = new Set<string>();
+  for (const id of expandedIds) {
+    if (deletedIds.has(id)) {
+      changed = true;
+    } else {
+      next.add(id);
+    }
+  }
+  return changed ? next : expandedIds;
+}
+
 function applyIdMapToBomEdits(bomEdits: BomEdits, idMap: Record<string, string>): BomEdits {
   if (Object.keys(idMap).length === 0) return bomEdits;
   return {
@@ -330,7 +416,8 @@ export function reorderAddedBomItem(
   bomEdits: BomEdits,
   itemId: string,
   direction: 'up' | 'down',
-  releasedItemIds: Set<string>
+  releasedItemIds: Set<string>,
+  includeDoc = true
 ): { bomEdits: BomEdits; idMap: Record<string, string> } | null {
   if (releasedItemIds.has(itemId)) return null;
   const target = bomEdits.addedItems.find((a) => a.id === itemId);
@@ -342,7 +429,8 @@ export function reorderAddedBomItem(
       (a) =>
         a.parentId === target.parentId &&
         !releasedItemIds.has(a.id) &&
-        !removedSet.has(a.id)
+        !removedSet.has(a.id) &&
+        (includeDoc || !isDocNumber(a.bauteilnummer))
     )
     .sort((a, b) => comparePathSegments(parsePathSegments(a.objekt), parsePathSegments(b.objekt)));
 
@@ -532,10 +620,19 @@ export function moveAddedBomItem(
     includeDoc
   );
 
-  // Compose combined idMap (original -> moved -> compacted)
-  const combinedMap: Record<string, string> = { ...compacted.idMap };
+  // Compose combined idMap (original -> moved -> compacted), skipping intermediate move targets
+  const intermediateTargets = new Set(Object.values(moveMap));
+  const combinedMap: Record<string, string> = {};
+  for (const [k, v] of Object.entries(compacted.idMap)) {
+    if (!intermediateTargets.has(k) && k !== v) {
+      combinedMap[k] = v;
+    }
+  }
   for (const [oldId, midId] of Object.entries(moveMap)) {
-    combinedMap[oldId] = compacted.idMap[midId] ?? midId;
+    const finalId = compacted.idMap[midId] ?? midId;
+    if (oldId !== finalId) {
+      combinedMap[oldId] = finalId;
+    }
   }
 
   return {
@@ -582,16 +679,21 @@ export function compactAllUncommittedAddedItems(
     );
     currentEdits = step.bomEdits;
     if (Object.keys(step.idMap).length > 0) {
-      // Compose with existing map
+      // Compose with existing map without leaking intermediate keys
+      const consumedIntermediateKeys = new Set<string>();
       for (const [orig, mid] of Object.entries(totalIdMap)) {
         if (step.idMap[mid]) {
           totalIdMap[orig] = step.idMap[mid];
+          consumedIntermediateKeys.add(mid);
         }
       }
       for (const [k, v] of Object.entries(step.idMap)) {
-        if (!Object.values(totalIdMap).includes(k)) {
+        if (!consumedIntermediateKeys.has(k) && k !== v) {
           totalIdMap[k] = v;
         }
+      }
+      for (const [orig, dest] of Object.entries(totalIdMap)) {
+        if (orig === dest) delete totalIdMap[orig];
       }
     }
   }

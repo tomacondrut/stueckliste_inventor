@@ -68,6 +68,7 @@ export const FilterModal: React.FC<FilterModalProps> = ({
 
     const matchedItems: BomItem[] = [];
     for (const item of bom.items) {
+      if (item.removalStatus === 'strikethrough') continue;
       if (!includeDoc && item.isDoc) continue;
       let ok = true;
       for (const tok of tokens) {
