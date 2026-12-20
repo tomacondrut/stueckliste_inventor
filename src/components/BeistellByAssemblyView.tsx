@@ -1,5 +1,16 @@
 import React, { useMemo } from 'react';
-import { Layers, PackageCheck, PlusCircle, Trash2, RotateCcw, Users, Tags, GitFork } from 'lucide-react';
+import {
+  Layers,
+  PackageCheck,
+  PlusCircle,
+  Trash2,
+  RotateCcw,
+  Users,
+  Tags,
+  GitFork,
+  Eye,
+  EyeOff,
+} from 'lucide-react';
 import type { AssemblyBeistellEntry, AssemblyBeistellGroup, Buyer, Category, SortMode } from '../types/bom';
 import {
   UNASSIGNED_BUYER_ID,
@@ -30,6 +41,8 @@ interface BeistellByAssemblyViewProps {
   onTogglePhantomPart: (bauteilnummer: string) => void;
   allowDoubleCounting: boolean;
   onToggleAllowDoubleCounting: (allow: boolean) => void;
+  showInstallationLocation: boolean;
+  onToggleShowInstallationLocation: (show: boolean) => void;
   onRemoveEntry: (entry: AssemblyBeistellEntry) => void;
   onOpenBeistellModal: () => void;
   onOpenBuyerManager: () => void;
@@ -56,6 +69,8 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
   onTogglePhantomPart,
   allowDoubleCounting,
   onToggleAllowDoubleCounting,
+  showInstallationLocation,
+  onToggleShowInstallationLocation,
   onRemoveEntry,
   onOpenBeistellModal,
   onOpenBuyerManager,
@@ -66,22 +81,26 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
     else if (sortMode === desc) onChangeSortMode(asc);
     else onChangeSortMode(defaultDir === 'asc' ? asc : desc);
   };
-  const columns: ColumnDef[] = useMemo(
-    () => [
+  const columns: ColumnDef[] = useMemo(() => {
+    const cols: ColumnDef[] = [
       { id: 'objekt', defaultWidth: 96, minWidth: 68 },
       { id: 'bn', defaultWidth: 94, minWidth: 72 },
       { id: 'bez1', defaultWidth: 175, minWidth: 90 },
       { id: 'bez2', defaultWidth: 150, minWidth: 85 },
       { id: 'buyer', defaultWidth: 148, minWidth: 100 },
       { id: 'category', defaultWidth: 145, minWidth: 100 },
-      { id: 'path', defaultWidth: 225, minWidth: 110 },
+    ];
+    if (showInstallationLocation) {
+      cols.push({ id: 'path', defaultWidth: 225, minWidth: 110 });
+    }
+    cols.push(
       { id: 'qtyBg', defaultWidth: 74, minWidth: 60 },
       { id: 'qtyTotal', defaultWidth: 74, minWidth: 60 },
       { id: 'note', defaultWidth: 155, minWidth: 95 },
-      { id: 'actions', defaultWidth: 44, minWidth: 38 },
-    ],
-    []
-  );
+      { id: 'actions', defaultWidth: 44, minWidth: 38 }
+    );
+    return cols;
+  }, [showInstallationLocation]);
 
   const { getWidth, startResize, resetColumn, resetAllColumns, totalWidth } = useColumnWidths(
     'beistell_by_asm',
@@ -137,6 +156,19 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
           </div>
 
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <label
+              className={`checkbox-pill ${showInstallationLocation ? 'checked' : ''}`}
+              style={{ fontSize: 12, padding: '4px 9px' }}
+              title="Spalte „Einbauort“ im Webtool ein- oder ausblenden"
+            >
+              <input
+                type="checkbox"
+                checked={showInstallationLocation}
+                onChange={(e) => onToggleShowInstallationLocation(e.target.checked)}
+              />
+              {showInstallationLocation ? <Eye size={13} /> : <EyeOff size={13} />}
+              Einbauort anzeigen
+            </label>
             <label
               className={`checkbox-pill ${allowDoubleCounting ? 'checked' : ''}`}
               style={{ fontSize: 12, padding: '4px 9px' }}
@@ -376,15 +408,17 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
                     >
                       Kategorie
                     </ResizableTh>
-                    <ResizableTh
-                      colId="path"
-                      width={getWidth('path')}
-                      onStartResize={startResize}
-                      onResetColumn={resetColumn}
-                      title="Einbauort innerhalb der Baugruppe"
-                    >
-                      Einbauort
-                    </ResizableTh>
+                    {showInstallationLocation && (
+                      <ResizableTh
+                        colId="path"
+                        width={getWidth('path')}
+                        onStartResize={startResize}
+                        onResetColumn={resetColumn}
+                        title="Einbauort innerhalb der Baugruppe"
+                      >
+                        Einbauort
+                      </ResizableTh>
+                    )}
                     <ResizableTh
                       colId="qtyBg"
                       width={getWidth('qtyBg')}
@@ -512,23 +546,25 @@ export const BeistellByAssemblyView: React.FC<BeistellByAssemblyViewProps> = ({
                             ))}
                           </select>
                         </td>
-                        <td style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                          <div>{entry.relativePath}</div>
-                          {entry.isPhantom && entry.phantomChildren.length > 0 && (
-                            <div
-                              className="subsumed-hint-pill"
-                              style={{
-                                marginTop: 4,
-                                background: '#faf5ff',
-                                borderColor: '#d8b4fe',
-                                color: '#581c87',
-                              }}
-                            >
-                              <GitFork size={11} style={{ flexShrink: 0, color: '#7c3aed' }} />
-                              <span>{formatPhantomContainedPartsText(entry.phantomChildren)}</span>
-                            </div>
-                          )}
-                        </td>
+                        {showInstallationLocation && (
+                          <td style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                            <div>{entry.relativePath}</div>
+                            {entry.isPhantom && entry.phantomChildren.length > 0 && (
+                              <div
+                                className="subsumed-hint-pill"
+                                style={{
+                                  marginTop: 4,
+                                  background: '#faf5ff',
+                                  borderColor: '#d8b4fe',
+                                  color: '#581c87',
+                                }}
+                              >
+                                <GitFork size={11} style={{ flexShrink: 0, color: '#7c3aed' }} />
+                                <span>{formatPhantomContainedPartsText(entry.phantomChildren)}</span>
+                              </div>
+                            )}
+                          </td>
+                        )}
                         <td className="qty-cell qty-sub">{formatQty(entry.anzahlPerAssembly)}</td>
                         <td
                           className="qty-cell"

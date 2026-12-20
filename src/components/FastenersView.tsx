@@ -8,6 +8,8 @@ import {
   RotateCcw,
   X,
   PackageCheck,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import type {
   AggregatedFastener,
@@ -28,6 +30,8 @@ interface FastenersViewProps {
   categories: Category[];
   sortMode: SortMode;
   onChangeSortMode: (mode: SortMode) => void;
+  showInstallationLocation: boolean;
+  onToggleShowInstallationLocation: (show: boolean) => void;
   onChangeScopeMode: (mode: FastenerScopeMode) => void;
   onRemoveKeyword: (kw: string) => void;
   onOpenFilterModal: () => void;
@@ -43,6 +47,8 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
   categories,
   sortMode,
   onChangeSortMode,
+  showInstallationLocation,
+  onToggleShowInstallationLocation,
   onChangeScopeMode,
   onRemoveKeyword,
   onOpenFilterModal,
@@ -67,19 +73,21 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
   const effectiveTargetCategoryId = categories.some((c) => c.id === targetCategoryId)
     ? targetCategoryId
     : '';
-  const columns: ColumnDef[] = useMemo(
-    () => [
+  const columns: ColumnDef[] = useMemo(() => {
+    const cols: ColumnDef[] = [
       { id: 'pos', defaultWidth: 46, minWidth: 38 },
       { id: 'bn', defaultWidth: 94, minWidth: 72 },
       { id: 'bez1', defaultWidth: 175, minWidth: 90 },
       { id: 'bez2', defaultWidth: 165, minWidth: 90 },
       { id: 'beschr', defaultWidth: 195, minWidth: 90 },
       { id: 'gesamt', defaultWidth: 92, minWidth: 68 },
-      { id: 'usages', defaultWidth: 300, minWidth: 140 },
-      { id: 'note', defaultWidth: 160, minWidth: 95 },
-    ],
-    []
-  );
+    ];
+    if (showInstallationLocation) {
+      cols.push({ id: 'usages', defaultWidth: 300, minWidth: 140 });
+    }
+    cols.push({ id: 'note', defaultWidth: 160, minWidth: 95 });
+    return cols;
+  }, [showInstallationLocation]);
 
   const { getWidth, startResize, resetColumn, resetAllColumns, totalWidth } = useColumnWidths(
     'fasteners_list',
@@ -129,7 +137,20 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <label
+              className={`checkbox-pill ${showInstallationLocation ? 'checked' : ''}`}
+              style={{ fontSize: 12, padding: '4px 9px' }}
+              title="Spalte „Verbaut in“ (Einbauort) im Webtool ein- oder ausblenden"
+            >
+              <input
+                type="checkbox"
+                checked={showInstallationLocation}
+                onChange={(e) => onToggleShowInstallationLocation(e.target.checked)}
+              />
+              {showInstallationLocation ? <Eye size={13} /> : <EyeOff size={13} />}
+              Einbauort anzeigen
+            </label>
             <button type="button" className="btn" onClick={onOpenFilterModal}>
               <SlidersHorizontal size={14} color="#0d9488" />
               Befestigungsmaterial-Filter bearbeiten
@@ -376,15 +397,17 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
                   >
                     Gesamt
                   </ResizableTh>
-                  <ResizableTh
-                    colId="usages"
-                    width={getWidth('usages')}
-                    onStartResize={startResize}
-                    onResetColumn={resetColumn}
-                    title="Verbauorte (Position & Menge)"
-                  >
-                    Verbaut in
-                  </ResizableTh>
+                  {showInstallationLocation && (
+                    <ResizableTh
+                      colId="usages"
+                      width={getWidth('usages')}
+                      onStartResize={startResize}
+                      onResetColumn={resetColumn}
+                      title="Verbauorte (Position & Menge)"
+                    >
+                      Verbaut in
+                    </ResizableTh>
+                  )}
                   <ResizableTh colId="note" width={getWidth('note')} onStartResize={startResize} onResetColumn={resetColumn}>
                     Hinweis
                   </ResizableTh>
@@ -427,27 +450,29 @@ export const FastenersView: React.FC<FastenersViewProps> = ({
                           </div>
                         )}
                     </td>
-                    <td>
-                      <div className="usage-list">
-                        {item.usages.map((u) => (
-                          <div key={u.item.id} className="usage-pill">
-                            <MapPin size={11} color="#0d9488" style={{ flexShrink: 0 }} />
-                            <span className="mono" style={{ fontWeight: 600 }}>
-                              Pos {u.item.objekt}
-                            </span>
-                            <span className="usage-qty" style={{ color: '#0f766e' }}>
-                              ({formatQty(u.totalAnzahl)} Stk)
-                            </span>
-                            {u.coveredByBeistellBg && (
-                              <span className="covered-beistell-badge" style={{ padding: '1px 6px', fontSize: 10 }}>
-                                <Layers size={9} /> BG {u.coveredByBeistellBg.objekt}
+                    {showInstallationLocation && (
+                      <td>
+                        <div className="usage-list">
+                          {item.usages.map((u) => (
+                            <div key={u.item.id} className="usage-pill">
+                              <MapPin size={11} color="#0d9488" style={{ flexShrink: 0 }} />
+                              <span className="mono" style={{ fontWeight: 600 }}>
+                                Pos {u.item.objekt}
                               </span>
-                            )}
-                            <span className="usage-path">{u.parentLabel}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </td>
+                              <span className="usage-qty" style={{ color: '#0f766e' }}>
+                                ({formatQty(u.totalAnzahl)} Stk)
+                              </span>
+                              {u.coveredByBeistellBg && (
+                                <span className="covered-beistell-badge" style={{ padding: '1px 6px', fontSize: 10 }}>
+                                  <Layers size={9} /> BG {u.coveredByBeistellBg.objekt}
+                                </span>
+                              )}
+                              <span className="usage-path">{u.parentLabel}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </td>
+                    )}
                     <td>
                       <input
                         type="text"

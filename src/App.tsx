@@ -86,6 +86,7 @@ import {
 } from './utils/storage';
 import {
   buildBaselineSummaryMap,
+  buildRevisionAwareLieferabstimmung,
   computeLiveRevisionSummary,
   computeLiveRevisionSummaryFromMap,
   createInitialRevisionState,
@@ -93,9 +94,12 @@ import {
   findNextLowerRevisionEntry,
   formatRevisionDisplay,
   getActiveBaselineEntry,
+  getDuplicateLieferPosCounts,
   getNextRevisionCode,
   getSnapshotActiveItemIds,
   normalizeRevisionState,
+  reconstructBomFromSnapshot,
+  setManualLieferPosNumber,
   updateLieferNumberingRegistry,
 } from './utils/revisionDiff';
 import {
@@ -183,6 +187,14 @@ export function App() {
   const [activeBuyerFilter, setActiveBuyerFilter] = useState<string | null>(null);
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<string | null>(null);
   const [byAssemblySummaryLevel, setByAssemblySummaryLevel] = useState<number>(1);
+  const [showInstallationLocation, setShowInstallationLocation] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('inventor_bom_show_install_loc_v1');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
 
   // Revisionssystem & Export-Metadaten (Auftragsnummer, Ersteller etc.)
   const [revisionState, setRevisionState] = useState<RevisionState>(createInitialRevisionState);
@@ -250,6 +262,16 @@ export function App() {
     () => getSnapshotActiveItemIds(activeRevisionBaseline?.snapshot ?? null),
     [activeRevisionBaseline]
   );
+
+  // Memoize reconstructed baseline BOM/config ONCE per baseline for fast Lieferabstimmung Pos. lookup
+  const baselineLieferContext = useMemo(() => {
+    if (!activeRevisionBaseline) return null;
+    return {
+      bom: reconstructBomFromSnapshot(activeRevisionBaseline.snapshot),
+      beistellConfig: normalizeBeistellConfig(activeRevisionBaseline.snapshot.beistellConfig),
+      includeDoc: activeRevisionBaseline.snapshot.includeDoc,
+    };
+  }, [activeRevisionBaseline]);
 
   const bom = useMemo(
     () => (rawBom ? applyBomEdits(rawBom, bomEdits, baselineActiveItemIds) : null),
@@ -1126,6 +1148,120 @@ export function App() {
     return buildLieferabstimmungGroups(bom, beistellConfig, includeDoc, sortMode, false, null, null);
   }, [bom, beistellConfig, includeDoc, sortMode, pdfModalPreset]);
 
+  // Live per-supplier Excel Lieferabstimmung Pos. map & duplicate detection when filtered by a buyer in Gesamtübersicht
+  const liveSupplierLieferData = useMemo(() => {
+    if (
+      !aggBeistellSourceBom ||
+      activeTab !== 'beistell_aggregated' ||
+      activeBuyerFilter === null
+    ) {
+      return {
+        posMap: null as Map<string, number> | null,
+        duplicateCounts: new Map<number, number>(),
+      };
+    }
+    const lieferSort: SortMode = sortMode === 'numbering' ? 'category_asc' : sortMode;
+    const currGroups = buildLieferabstimmungGroups(
+      aggBeistellSourceBom,
+      aggBeistellSourceConfig,
+      includeDoc,
+      lieferSort,
+      false,
+      [activeBuyerFilter],
+      null
+    );
+    const baseGroups = baselineLieferContext
+      ? buildLieferabstimmungGroups(
+          baselineLieferContext.bom,
+          baselineLieferContext.beistellConfig,
+          baselineLieferContext.includeDoc,
+          lieferSort,
+          false,
+          [activeBuyerFilter],
+          null
+        )
+      : null;
+    const revGroups = buildRevisionAwareLieferabstimmung(currGroups, baseGroups, revisionState);
+    const targetGroup = revGroups.find(
+      (g) => (g.buyerId ?? UNASSIGNED_BUYER_ID) === activeBuyerFilter
+    );
+    const posMap = new Map<string, number>();
+    if (targetGroup) {
+      for (const row of targetGroup.rows) {
+        if (row.status !== 'removed') {
+          posMap.set(row.item.key, row.posNumber);
+        }
+      }
+      return {
+        posMap,
+        duplicateCounts: getDuplicateLieferPosCounts(targetGroup.rows),
+      };
+    }
+    return {
+      posMap,
+      duplicateCounts: new Map<number, number>(),
+    };
+  }, [
+    aggBeistellSourceBom,
+    aggBeistellSourceConfig,
+    activeTab,
+    activeBuyerFilter,
+    includeDoc,
+    sortMode,
+    baselineLieferContext,
+    revisionState,
+  ]);
+
+  const handleToggleShowInstallationLocation = useCallback(() => {
+    setShowInstallationLocation((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('inventor_bom_show_install_loc_v1', String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const handleChangeLieferPosNumber = useCallback(
+    (partKey: string, newPosNumber: number) => {
+      if (!bom || activeBuyerFilter === null) return;
+      const lieferSort: SortMode = sortMode === 'numbering' ? 'category_asc' : sortMode;
+      const currGroups = buildLieferabstimmungGroups(
+        bom,
+        beistellConfig,
+        includeDoc,
+        lieferSort,
+        false,
+        [activeBuyerFilter],
+        null
+      );
+      const baseGroups = baselineLieferContext
+        ? buildLieferabstimmungGroups(
+            baselineLieferContext.bom,
+            baselineLieferContext.beistellConfig,
+            baselineLieferContext.includeDoc,
+            lieferSort,
+            false,
+            [activeBuyerFilter],
+            null
+          )
+        : null;
+      setRevisionState((prev) =>
+        setManualLieferPosNumber(
+          prev,
+          currGroups,
+          baseGroups,
+          activeBuyerFilter,
+          partKey,
+          newPosNumber
+        )
+      );
+    },
+    [bom, beistellConfig, includeDoc, sortMode, activeBuyerFilter, baselineLieferContext]
+  );
+
   const lieferabstimmungPartsCount = useMemo(
     () => lieferabstimmungGroups.reduce((s, g) => s + g.uniquePartsCount, 0),
     [lieferabstimmungGroups]
@@ -1982,22 +2118,24 @@ export function App() {
         note: note.trim() || 'Erstausgabe',
         snapshot,
       };
-      const initialLieferNumbering = updateLieferNumberingRegistry(
-        {},
-        bom,
-        beistellConfig,
-        includeDoc,
-        sortMode === 'numbering' ? 'category_asc' : sortMode,
-        false
-      );
-      setRevisionState((prev) => ({
-        ...prev,
-        released: true,
-        currentRevision: revCode,
-        compareBaselineId: entry.id,
-        history: [entry],
-        lieferNumbering: initialLieferNumbering,
-      }));
+      setRevisionState((prev) => {
+        const initialLieferNumbering = updateLieferNumberingRegistry(
+          prev.lieferNumbering,
+          bom,
+          beistellConfig,
+          includeDoc,
+          sortMode === 'numbering' ? 'category_asc' : sortMode,
+          false
+        );
+        return {
+          ...prev,
+          released: true,
+          currentRevision: revCode,
+          compareBaselineId: entry.id,
+          history: [entry],
+          lieferNumbering: initialLieferNumbering,
+        };
+      });
     },
     [bom, includeDoc, beistellConfig, fastenerConfig, bomEdits, sortMode, revisionState.scheme]
   );
@@ -2259,7 +2397,9 @@ export function App() {
               onClick={() => {
                 setEditMode((prev) => {
                   const next = !prev;
-                  if (next) setActiveTab('bom');
+                  if (next && activeTab !== 'bom' && activeTab !== 'beistell_aggregated') {
+                    setActiveTab('bom');
+                  }
                   return next;
                 });
               }}
@@ -2268,7 +2408,7 @@ export function App() {
               title={
                 editMode
                   ? 'Bearbeitungsmodus aktiv (Klicken zum Beenden)'
-                  : 'Bearbeitungsmodus aktivieren (Positionen hinzufügen, entfernen, Anzahl ändern)'
+                  : 'Bearbeitungsmodus aktivieren (Stückliste bearbeiten oder Lieferabstimmungs-Pos.-Nummern anpassen)'
               }
             >
               <Pencil size={15} />
@@ -2831,6 +2971,13 @@ export function App() {
               onTogglePhantomPart={handleTogglePhantomPart}
               allowDoubleCounting={Boolean(beistellConfig.allowDoubleCounting)}
               onToggleAllowDoubleCounting={handleToggleAllowDoubleCounting}
+              showInstallationLocation={showInstallationLocation}
+              onToggleShowInstallationLocation={handleToggleShowInstallationLocation}
+              editMode={editMode}
+              onExitEditMode={() => setEditMode(false)}
+              lieferPosMap={liveSupplierLieferData.posMap}
+              duplicatePosCounts={liveSupplierLieferData.duplicateCounts}
+              onChangeLieferPosNumber={handleChangeLieferPosNumber}
               affectedAssembliesCount={filteredByAssemblyBeistellteile.length}
               onUpdateNote={handleUpdateNote}
               onRemoveAggregated={handleRemoveAggregated}
@@ -2861,6 +3008,8 @@ export function App() {
               onTogglePhantomPart={handleTogglePhantomPart}
               allowDoubleCounting={Boolean(beistellConfig.allowDoubleCounting)}
               onToggleAllowDoubleCounting={handleToggleAllowDoubleCounting}
+              showInstallationLocation={showInstallationLocation}
+              onToggleShowInstallationLocation={handleToggleShowInstallationLocation}
               onRemoveEntry={handleRemoveAssemblyEntry}
               onOpenBeistellModal={() => setShowBeistellModal(true)}
               onOpenBuyerManager={() => setShowBuyerModal(true)}
@@ -2885,6 +3034,8 @@ export function App() {
                   keywords: prev.keywords.filter((k) => k !== kw),
                 }))
               }
+              showInstallationLocation={showInstallationLocation}
+              onToggleShowInstallationLocation={handleToggleShowInstallationLocation}
               onOpenFilterModal={() => setShowFastenerModal(true)}
               onExportFastenersPdf={() => setPdfModalPreset('fasteners')}
               onUpdateNote={handleUpdateNote}

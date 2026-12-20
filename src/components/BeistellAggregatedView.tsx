@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   PackageCheck,
   Trash2,
@@ -10,6 +10,10 @@ import {
   Users,
   Tags,
   GitFork,
+  Pencil,
+  AlertTriangle,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import type { AggregatedBeistellteil, Buyer, Category, SortMode } from '../types/bom';
 import {
@@ -20,6 +24,65 @@ import {
 } from '../utils/bomParser';
 import { useColumnWidths, type ColumnDef } from '../hooks/useColumnWidths';
 import { ResizableTh } from './ResizableTh';
+
+interface PosNumberInputProps {
+  value: number;
+  isDuplicate: boolean;
+  duplicateCount?: number;
+  onCommit: (nextVal: number) => void;
+}
+
+const PosNumberInput: React.FC<PosNumberInputProps> = ({
+  value,
+  isDuplicate,
+  duplicateCount,
+  onCommit,
+}) => {
+  const [draft, setDraft] = useState(String(value));
+
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  const commit = () => {
+    const parsed = parseInt(draft.trim(), 10);
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      setDraft(String(value));
+      return;
+    }
+    if (parsed !== value) {
+      onCommit(parsed);
+    } else {
+      setDraft(String(value));
+    }
+  };
+
+  return (
+    <input
+      type="number"
+      min={1}
+      step={1}
+      className={`pos-num-edit-input mono ${isDuplicate ? 'is-duplicate' : ''}`}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.currentTarget.blur();
+        } else if (e.key === 'Escape') {
+          setDraft(String(value));
+          e.currentTarget.blur();
+        }
+      }}
+      title={
+        isDuplicate
+          ? `Doppelte Positionsnummer ${value} (${duplicateCount}× vergeben) – bitte korrigieren`
+          : 'Positionsnummer bearbeiten (Enter oder Klick außerhalb übernimmt)'
+      }
+      aria-label={`Positionsnummer ${value}`}
+    />
+  );
+};
 
 interface BeistellAggregatedViewProps {
   items: AggregatedBeistellteil[];
@@ -37,6 +100,13 @@ interface BeistellAggregatedViewProps {
   onTogglePhantomPart: (bauteilnummer: string) => void;
   allowDoubleCounting: boolean;
   onToggleAllowDoubleCounting: (allow: boolean) => void;
+  showInstallationLocation: boolean;
+  onToggleShowInstallationLocation: (show: boolean) => void;
+  editMode: boolean;
+  onExitEditMode: () => void;
+  lieferPosMap: Map<string, number> | null;
+  duplicatePosCounts: Map<number, number>;
+  onChangeLieferPosNumber: (partKey: string, newPos: number) => void;
   affectedAssembliesCount: number;
   onUpdateNote: (keyOrPartNumber: string, note: string) => void;
   onRemoveAggregated: (agg: AggregatedBeistellteil) => void;
@@ -61,6 +131,13 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
   onTogglePhantomPart,
   allowDoubleCounting,
   onToggleAllowDoubleCounting,
+  showInstallationLocation,
+  onToggleShowInstallationLocation,
+  editMode,
+  onExitEditMode,
+  lieferPosMap,
+  duplicatePosCounts,
+  onChangeLieferPosNumber,
   affectedAssembliesCount,
   onUpdateNote,
   onRemoveAggregated,
@@ -73,9 +150,35 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
     else if (sortMode === desc) onChangeSortMode(asc);
     else onChangeSortMode(defaultDir === 'asc' ? asc : desc);
   };
-  const columns: ColumnDef[] = useMemo(
-    () => [
-      { id: 'pos', defaultWidth: 46, minWidth: 38 },
+
+  const isSupplierFiltered = activeBuyerFilter !== null && lieferPosMap !== null;
+
+  const activeBuyerName = useMemo(() => {
+    if (!activeBuyerFilter) return '';
+    if (activeBuyerFilter === UNASSIGNED_BUYER_ID) return 'Nicht zugewiesen';
+    return buyers.find((b) => b.id === activeBuyerFilter)?.name ?? activeBuyerFilter;
+  }, [activeBuyerFilter, buyers]);
+
+  // When filtered to a specific supplier and sorting by numbering, order rows by the exact Lieferabstimmung Excel Pos. number!
+  const displayedItems = useMemo(() => {
+    if (!isSupplierFiltered || !lieferPosMap) return items;
+    if (sortMode !== 'numbering' && sortMode !== 'numbering_desc') return items;
+    const dir = sortMode === 'numbering_desc' ? -1 : 1;
+    return [...items].sort((a, b) => {
+      const pa = lieferPosMap.get(a.key);
+      const pb = lieferPosMap.get(b.key);
+      if (pa !== undefined && pb !== undefined && pa !== pb) {
+        return (pa - pb) * dir;
+      }
+      if (pa !== undefined && pb === undefined) return -1;
+      if (pa === undefined && pb !== undefined) return 1;
+      return a.bauteilnummer.localeCompare(b.bauteilnummer, 'de', { numeric: true });
+    });
+  }, [items, isSupplierFiltered, lieferPosMap, sortMode]);
+
+  const columns: ColumnDef[] = useMemo(() => {
+    const base: ColumnDef[] = [
+      { id: 'pos', defaultWidth: editMode && isSupplierFiltered ? 68 : 52, minWidth: 42 },
       { id: 'bn', defaultWidth: 94, minWidth: 72 },
       { id: 'bez1', defaultWidth: 175, minWidth: 90 },
       { id: 'bez2', defaultWidth: 150, minWidth: 85 },
@@ -83,22 +186,26 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
       { id: 'buyer', defaultWidth: 148, minWidth: 100 },
       { id: 'category', defaultWidth: 145, minWidth: 100 },
       { id: 'gesamt', defaultWidth: 76, minWidth: 60 },
-      { id: 'usages', defaultWidth: 280, minWidth: 140 },
-      { id: 'note', defaultWidth: 155, minWidth: 95 },
-      { id: 'actions', defaultWidth: 44, minWidth: 38 },
-    ],
-    []
-  );
+    ];
+    if (showInstallationLocation) {
+      base.push({ id: 'usages', defaultWidth: 280, minWidth: 140 });
+    }
+    base.push(
+      { id: 'note', defaultWidth: 165, minWidth: 95 },
+      { id: 'actions', defaultWidth: 44, minWidth: 38 }
+    );
+    return base;
+  }, [showInstallationLocation, editMode, isSupplierFiltered]);
 
   const { getWidth, startResize, resetColumn, resetAllColumns, totalWidth } = useColumnWidths(
     'beistell_agg',
     columns
   );
 
-  const totalPieces = items.reduce((sum, item) => sum + item.totalAnzahl, 0);
-  const totalOccurrences = items.reduce((sum, item) => sum + item.occurrencesCount, 0);
-  const totalSubsumedPieces = items.reduce((sum, item) => sum + item.subsumedTotalAnzahl, 0);
-  const totalSubsumedOccurrences = items.reduce(
+  const totalPieces = displayedItems.reduce((sum, item) => sum + item.totalAnzahl, 0);
+  const totalOccurrences = displayedItems.reduce((sum, item) => sum + item.occurrencesCount, 0);
+  const totalSubsumedPieces = displayedItems.reduce((sum, item) => sum + item.subsumedTotalAnzahl, 0);
+  const totalSubsumedOccurrences = displayedItems.reduce(
     (sum, item) => sum + item.subsumedUsages.length,
     0
   );
@@ -122,6 +229,11 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
     }
     return counts;
   }, [allItemsForCounts, categories]);
+
+  const duplicateSummaryList = useMemo(() => {
+    if (!isSupplierFiltered || duplicatePosCounts.size === 0) return [];
+    return Array.from(duplicatePosCounts.entries()).sort((a, b) => a[0] - b[0]);
+  }, [isSupplierFiltered, duplicatePosCounts]);
 
   if (allItemsForCounts.length === 0) {
     return (
@@ -195,6 +307,19 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
             </button>
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <label
+              className={`checkbox-pill ${showInstallationLocation ? 'checked' : ''}`}
+              style={{ fontSize: 12, padding: '4px 9px' }}
+              title="Spalte „Verbaut in“ (Einbauort) im Webtool ein- oder ausblenden"
+            >
+              <input
+                type="checkbox"
+                checked={showInstallationLocation}
+                onChange={(e) => onToggleShowInstallationLocation(e.target.checked)}
+              />
+              {showInstallationLocation ? <Eye size={13} /> : <EyeOff size={13} />}
+              Einbauort anzeigen
+            </label>
             <label
               className={`checkbox-pill ${allowDoubleCounting ? 'checked' : ''}`}
               style={{ fontSize: 12, padding: '4px 9px' }}
@@ -274,9 +399,50 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Edit Mode Banner for Lieferabstimmung Position Numbers */}
+      {editMode && (
+        <div className="edit-mode-banner">
+          <div className="edit-mode-banner-left">
+            <Pencil size={15} />
+            <strong>Bearbeitungsmodus (Positionsnummern):</strong>
+            {isSupplierFiltered ? (
+              <span>
+                Sie können die Export-Positionsnummern für <strong>{activeBuyerName}</strong> direkt
+                in der Spalte <strong>Pos.</strong> anpassen (Enter oder Klick außerhalb übernimmt).
+                Interne Korrekturen werden in der Revision <strong>nicht rot markiert</strong>.
+              </span>
+            ) : (
+              <span>
+                Wählen Sie oben einen einzelnen Einkäufer (z. B. STAG oder BBS), um die exportierten
+                Lieferabstimmungs-Positionsnummern anzuzeigen und anzupassen.
+              </span>
+            )}
+          </div>
+          <div className="edit-mode-banner-actions">
+            <button type="button" className="btn btn-sm" onClick={onExitEditMode}>
+              Beenden
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Duplicate Position Number Warning Banner */}
+      {duplicateSummaryList.length > 0 && (
+        <div className="pos-duplicate-banner" role="alert">
+          <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+          <span>
+            <strong>Doppelte Positionsnummern bei {activeBuyerName}:</strong>{' '}
+            {duplicateSummaryList.map(([pos, cnt]) => `Pos. ${pos} (${cnt}×)`).join(', ')} — bitte{' '}
+            {editMode ? 'in der Spalte Pos. korrigieren' : 'im Bearbeitungsmodus korrigieren'}, um
+            Fehler im Export zu vermeiden.
+          </span>
+        </div>
+      )}
+
       <div className="summary-kpi-grid">
         <div className="kpi-card amber">
-          <div className="kpi-value">{items.length}</div>
+          <div className="kpi-value">{displayedItems.length}</div>
           <div className="kpi-label">Eindeutige Beistell-Artikel</div>
         </div>
         <div className="kpi-card amber">
@@ -307,7 +473,7 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
 
       <div className="table-card">
         <div className="table-scroll">
-          <table className="bom-table" style={{ width: Math.max(totalWidth, 980) }}>
+          <table className="bom-table" style={{ width: Math.max(totalWidth, 860) }}>
             <colgroup>
               {columns.map((c) => (
                 <col key={c.id} style={{ width: getWidth(c.id) }} />
@@ -323,9 +489,13 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                   sortActive={sortMode === 'numbering' || sortMode === 'numbering_desc'}
                   sortDirection={sortMode === 'numbering_desc' ? 'desc' : 'asc'}
                   onSort={() => toggleSort('numbering', 'numbering_desc')}
-                  title="Nach Stücklisten-Nummerierung sortieren"
+                  title={
+                    isSupplierFiltered
+                      ? `Exakte Export-Positionsnummer für ${activeBuyerName} (Klicken zum Sortieren)`
+                      : 'Nach Stücklisten-Nummerierung sortieren'
+                  }
                 >
-                  #
+                  {isSupplierFiltered ? 'Pos.' : '#'}
                 </ResizableTh>
                 <ResizableTh
                   colId="bn"
@@ -410,15 +580,17 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                 >
                   Gesamt
                 </ResizableTh>
-                <ResizableTh
-                  colId="usages"
-                  width={getWidth('usages')}
-                  onStartResize={startResize}
-                  onResetColumn={resetColumn}
-                  title="Verbaut in (Baugruppen & Positionen)"
-                >
-                  Verbaut in
-                </ResizableTh>
+                {showInstallationLocation && (
+                  <ResizableTh
+                    colId="usages"
+                    width={getWidth('usages')}
+                    onStartResize={startResize}
+                    onResetColumn={resetColumn}
+                    title="Verbaut in (Baugruppen & Positionen)"
+                  >
+                    Verbaut in
+                  </ResizableTh>
+                )}
                 <ResizableTh colId="note" width={getWidth('note')} onStartResize={startResize} onResetColumn={resetColumn}>
                   Hinweis
                 </ResizableTh>
@@ -426,14 +598,51 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
               </tr>
             </thead>
             <tbody>
-              {items.map((agg, index) => {
+              {displayedItems.map((agg, index) => {
                 const assignKey = agg.bauteilnummer || agg.usages[0]?.item.id || agg.key;
                 const assignedBuyer = buyers.find((b) => b.id === agg.buyerId) ?? null;
                 const assignedCategory = categories.find((c) => c.id === agg.categoryId) ?? null;
+
+                const supplierPos = isSupplierFiltered && lieferPosMap ? lieferPosMap.get(agg.key) : undefined;
+                const dupCount =
+                  supplierPos !== undefined ? duplicatePosCounts.get(supplierPos) : undefined;
+                const isDup = Boolean(dupCount && dupCount > 1);
+
                 return (
                   <tr key={agg.key}>
-                    <td className="mono" style={{ color: 'var(--ink-muted)' }}>
-                      {index + 1}
+                    <td
+                      className={`mono ${isDup ? 'pos-cell-duplicate' : ''}`}
+                      style={{ color: isSupplierFiltered ? 'var(--ink)' : 'var(--ink-muted)', fontWeight: isSupplierFiltered ? 700 : 400 }}
+                    >
+                      {isSupplierFiltered ? (
+                        supplierPos === undefined ? (
+                          <span
+                            style={{ color: 'var(--ink-muted)', fontWeight: 400 }}
+                            title="Phantombaugruppe – wird in der Lieferabstimmung in ihre Einzelteile aufgelöst"
+                          >
+                            —
+                          </span>
+                        ) : editMode ? (
+                          <PosNumberInput
+                            value={supplierPos}
+                            isDuplicate={isDup}
+                            duplicateCount={dupCount}
+                            onCommit={(nextVal) => onChangeLieferPosNumber(agg.key, nextVal)}
+                          />
+                        ) : isDup ? (
+                          <span
+                            className="pos-dup-badge"
+                            title={`Doppelte Positionsnummer ${supplierPos} (${dupCount}× vergeben) – bitte im Bearbeitungsmodus korrigieren`}
+                          >
+                            <AlertTriangle size={11} />
+                            {supplierPos}
+                          </span>
+                        ) : (
+                          <span>{supplierPos}</span>
+                        )
+                      ) : (
+                        index + 1
+                      )}
                     </td>
                     <td>
                       {agg.isDoc ? (
@@ -534,48 +743,50 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
                     >
                       {formatQty(agg.totalAnzahl)}
                     </td>
-                    <td>
-                      <div className="usage-list">
-                        {agg.usages.map((u) => (
-                          <div key={u.item.id} className="usage-pill">
-                            <MapPin size={11} color="#16a34a" style={{ flexShrink: 0 }} />
-                            <span className="mono" style={{ fontWeight: 600 }}>
-                              Pos {u.item.objekt}
-                            </span>
-                            <span className="usage-qty">({formatQty(u.totalAnzahl)} Stk)</span>
-                            <span className="usage-path">{u.fullPath}</span>
-                          </div>
-                        ))}
-                        {agg.isPhantom && agg.phantomChildren.length > 0 && (
-                          <div
-                            className="subsumed-hint-pill"
-                            style={{
-                              background: '#faf5ff',
-                              borderColor: '#d8b4fe',
-                              color: '#581c87',
-                            }}
-                          >
-                            <GitFork size={11} style={{ flexShrink: 0, color: '#7c3aed' }} />
-                            <span>{formatPhantomContainedPartsText(agg.phantomChildren)}</span>
-                          </div>
-                        )}
-                        {agg.subsumedUsages.length > 0 && (
-                          <div className="subsumed-hint-pill">
-                            <Info size={11} style={{ flexShrink: 0 }} />
-                            <span>
-                              Nicht doppelt gezählt ({formatQty(agg.subsumedTotalAnzahl)} Stk bereits
-                              in Beistell-BG):{' '}
-                              {agg.subsumedUsages
-                                .map(
-                                  (s) =>
-                                    `Pos ${s.item.objekt} in BG ${s.coveredByAncestor.objekt} (${formatQty(s.totalAnzahl)} Stk)`
-                                )
-                                .join(', ')}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </td>
+                    {showInstallationLocation && (
+                      <td>
+                        <div className="usage-list">
+                          {agg.usages.map((u) => (
+                            <div key={u.item.id} className="usage-pill">
+                              <MapPin size={11} color="#16a34a" style={{ flexShrink: 0 }} />
+                              <span className="mono" style={{ fontWeight: 600 }}>
+                                Pos {u.item.objekt}
+                              </span>
+                              <span className="usage-qty">({formatQty(u.totalAnzahl)} Stk)</span>
+                              <span className="usage-path">{u.fullPath}</span>
+                            </div>
+                          ))}
+                          {agg.isPhantom && agg.phantomChildren.length > 0 && (
+                            <div
+                              className="subsumed-hint-pill"
+                              style={{
+                                background: '#faf5ff',
+                                borderColor: '#d8b4fe',
+                                color: '#581c87',
+                              }}
+                            >
+                              <GitFork size={11} style={{ flexShrink: 0, color: '#7c3aed' }} />
+                              <span>{formatPhantomContainedPartsText(agg.phantomChildren)}</span>
+                            </div>
+                          )}
+                          {agg.subsumedUsages.length > 0 && (
+                            <div className="subsumed-hint-pill">
+                              <Info size={11} style={{ flexShrink: 0 }} />
+                              <span>
+                                Nicht doppelt gezählt ({formatQty(agg.subsumedTotalAnzahl)} Stk bereits
+                                in Beistell-BG):{' '}
+                                {agg.subsumedUsages
+                                  .map(
+                                    (s) =>
+                                      `Pos ${s.item.objekt} in BG ${s.coveredByAncestor.objekt} (${formatQty(s.totalAnzahl)} Stk)`
+                                  )
+                                  .join(', ')}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                    )}
                     <td>
                       <input
                         type="text"
@@ -602,7 +813,11 @@ export const BeistellAggregatedView: React.FC<BeistellAggregatedViewProps> = ({
           </table>
         </div>
         <div className="table-footer-bar">
-          <span>Spaltenbreiten per Ziehen an der Kopfzeile anpassbar.</span>
+          <span>
+            {isSupplierFiltered
+              ? `Zeigt die exakten Export-Positionsnummern für ${activeBuyerName}. Spaltenbreiten per Ziehen anpassbar.`
+              : 'Spaltenbreiten per Ziehen an der Kopfzeile anpassbar.'}
+          </span>
           <button type="button" className="btn btn-sm" onClick={resetAllColumns}>
             <RotateCcw size={12} />
             Spaltenbreiten zurücksetzen

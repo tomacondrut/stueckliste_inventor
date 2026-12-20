@@ -2265,6 +2265,71 @@ body.is-col-resizing {
   font-size: 13px;
 }
 
+/* Lieferabstimmung Pos. editing & duplicate warning styles */
+.pos-num-edit-input {
+  width: 56px;
+  padding: 3px 6px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--ink);
+  background: #ffffff;
+  border: 1.5px solid var(--primary);
+  border-radius: 5px;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.pos-num-edit-input:focus {
+  box-shadow: 0 0 0 2px rgba(0, 145, 142, 0.22);
+}
+
+.pos-num-edit-input.is-duplicate {
+  border-color: #dc2626;
+  background: #fee2e2;
+  color: #991b1b;
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.18);
+}
+
+.pos-cell-duplicate {
+  background: #fef2f2 !important;
+}
+
+.pos-dup-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #fee2e2;
+  border: 1.5px solid #dc2626;
+  color: #991b1b;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.pos-duplicate-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: #fef2f2;
+  border: 1.5px solid #f87171;
+  color: #991b1b;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.pos-duplicate-banner svg {
+  flex-shrink: 0;
+  color: #dc2626;
+}
+
 @media (max-width: 900px) {
   .modal-body.split-grid {
     grid-template-columns: 1fr;

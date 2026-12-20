@@ -742,24 +742,66 @@ export function buildRevisionAwareLieferabstimmung(
   baselineGroups: LieferabstimmungSupplierGroup[] | null,
   revisionState: RevisionState
 ): RevisionAwareLieferSupplierGroup[] {
-  // Draft mode (not released): standard dynamic sequential numbering
+  const registry = revisionState.lieferNumbering ?? {};
+
+  // Draft mode (not released): use any manually customized supplier numbering if present, otherwise standard sequential 1..N
   if (!revisionState.released) {
-    return currentGroups.map((g) => ({
-      buyerId: g.buyerId,
-      supplierKey: g.buyerId ?? UNASSIGNED_BUYER_ID,
-      buyerName: g.buyerName,
-      buyerColor: g.buyerColor,
-      buyerDescription: g.buyerDescription,
-      rows: g.items.map((item, idx) => ({
-        posNumber: idx + 1,
-        status: 'unchanged',
-        item,
-        baselineItem: null,
-      })),
-      totalPieces: g.totalPieces,
-      uniquePartsCount: g.uniquePartsCount,
-      categorySummary: g.categorySummary,
-    }));
+    return currentGroups.map((g) => {
+      const supplierKey = g.buyerId ?? UNASSIGNED_BUYER_ID;
+      const savedReg = registry[supplierKey];
+
+      if (!savedReg || savedReg.entries.length === 0) {
+        return {
+          buyerId: g.buyerId,
+          supplierKey,
+          buyerName: g.buyerName,
+          buyerColor: g.buyerColor,
+          buyerDescription: g.buyerDescription,
+          rows: g.items.map((item, idx) => ({
+            posNumber: idx + 1,
+            status: 'unchanged',
+            item,
+            baselineItem: null,
+          })),
+          totalPieces: g.totalPieces,
+          uniquePartsCount: g.uniquePartsCount,
+          categorySummary: g.categorySummary,
+        };
+      }
+
+      const activeSlotByKey = new Map<string, number>();
+      let nextPos = Math.max(savedReg.nextPos, 1);
+      for (const entry of savedReg.entries) {
+        if (entry.posNumber >= nextPos) nextPos = entry.posNumber + 1;
+        if (entry.active !== false) {
+          activeSlotByKey.set(entry.partKey, entry.posNumber);
+        }
+      }
+
+      const rows: RevisionAwareLieferRow[] = g.items.map((item) => {
+        const assigned = activeSlotByKey.get(item.key);
+        const posNumber = assigned !== undefined ? assigned : nextPos++;
+        return {
+          posNumber,
+          status: 'unchanged',
+          item,
+          baselineItem: null,
+        };
+      });
+      rows.sort((a, b) => a.posNumber - b.posNumber);
+
+      return {
+        buyerId: g.buyerId,
+        supplierKey,
+        buyerName: g.buyerName,
+        buyerColor: g.buyerColor,
+        buyerDescription: g.buyerDescription,
+        rows,
+        totalPieces: g.totalPieces,
+        uniquePartsCount: g.uniquePartsCount,
+        categorySummary: g.categorySummary,
+      };
+    });
   }
 
   const currBySupplier = new Map<string, LieferabstimmungSupplierGroup>();
@@ -787,7 +829,6 @@ export function buildRevisionAwareLieferabstimmung(
     }
   }
 
-  const registry = revisionState.lieferNumbering ?? {};
   const result: RevisionAwareLieferSupplierGroup[] = [];
 
   for (const supplierKey of orderedSupplierKeys) {
@@ -928,6 +969,118 @@ export function buildRevisionAwareLieferabstimmung(
   }
 
   return result;
+}
+
+/**
+ * Updates the internal Lieferabstimmung position number for a single `(supplierKey, partKey)`
+ * in `revisionState.lieferNumbering` (e.g. to harmonize a master file with manually edited Excel lists).
+ *
+ * - Seeds all currently visible rows for `supplierKey` at their displayed `posNumber`s first so no
+ *   other row shifts unexpectedly.
+ * - Preserves historical inactive slots (gaps from previous revisions).
+ * - Does NOT touch revision snapshots or BOM fields, so internal Pos. corrections NEVER appear red/yellow
+ *   in revision diffs (UI, PDF, or Excel).
+ */
+export function setManualLieferPosNumber(
+  revisionState: RevisionState,
+  currentLieferGroups: LieferabstimmungSupplierGroup[],
+  baselineLieferGroups: LieferabstimmungSupplierGroup[] | null,
+  supplierKey: string,
+  partKey: string,
+  newPosNumber: number
+): RevisionState {
+  const cleanPos = Math.floor(newPosNumber);
+  if (!Number.isFinite(cleanPos) || cleanPos < 1) {
+    return revisionState;
+  }
+
+  const resolvedGroups = buildRevisionAwareLieferabstimmung(
+    currentLieferGroups,
+    baselineLieferGroups,
+    revisionState
+  );
+  const resolvedGroup = resolvedGroups.find((g) => g.supplierKey === supplierKey);
+
+  const prevReg = revisionState.lieferNumbering?.[supplierKey];
+  const entries = prevReg ? prevReg.entries.map((e) => ({ ...e })) : [];
+
+  // Ensure every currently resolved row at this supplier is anchored at its displayed posNumber
+  if (resolvedGroup) {
+    for (const row of resolvedGroup.rows) {
+      const hasEntry = entries.some((e) =>
+        row.status === 'removed'
+          ? e.partKey === row.item.key
+          : e.partKey === row.item.key && e.active !== false
+      );
+      if (!hasEntry) {
+        entries.push({
+          posNumber: row.posNumber,
+          partKey: row.item.key,
+          active: row.status !== 'removed',
+        });
+      }
+    }
+  }
+
+  // Update the active entry for `partKey` (or fallback to its latest entry / append if missing)
+  let updated = false;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    if (entries[i].partKey === partKey && entries[i].active !== false) {
+      entries[i].posNumber = cleanPos;
+      updated = true;
+      break;
+    }
+  }
+  if (!updated) {
+    for (let i = entries.length - 1; i >= 0; i--) {
+      if (entries[i].partKey === partKey) {
+        entries[i].posNumber = cleanPos;
+        entries[i].active = true;
+        updated = true;
+        break;
+      }
+    }
+  }
+  if (!updated) {
+    entries.push({ posNumber: cleanPos, partKey, active: true });
+  }
+
+  let maxPos = 0;
+  for (const e of entries) {
+    if (e.posNumber > maxPos) maxPos = e.posNumber;
+  }
+
+  const nextRegistry: Record<string, SupplierLieferNumbering> = {
+    ...(revisionState.lieferNumbering ?? {}),
+    [supplierKey]: {
+      nextPos: Math.max(1, maxPos + 1),
+      entries,
+    },
+  };
+
+  return {
+    ...revisionState,
+    lieferNumbering: nextRegistry,
+  };
+}
+
+/**
+ * Counts how often each `posNumber` appears in a supplier's resolved Lieferabstimmung rows
+ * (checking ALL active + struck-through rows of that supplier to catch any collision).
+ * Returns a Map containing only duplicate numbers (count > 1) -> count.
+ */
+export function getDuplicateLieferPosCounts(
+  rows: RevisionAwareLieferRow[]
+): Map<number, number> {
+  const counts = new Map<number, number>();
+  for (const r of rows) {
+    counts.set(r.posNumber, (counts.get(r.posNumber) ?? 0) + 1);
+  }
+  const duplicates = new Map<number, number>();
+  for (const [pos, cnt] of counts.entries()) {
+    if (cnt > 1) duplicates.set(pos, cnt);
+  }
+  return duplicates;
 }
 
 export interface RevisionChangeSummaryItem {
